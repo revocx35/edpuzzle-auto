@@ -96,7 +96,7 @@
     if (d && d.el) {
       var s = EPAI.scrape.findAction(d.el, "submit", { enabledOnly: false });
       if (s) submit = { label: s.label, enabled: !!s.enabled };
-      var a = EPAI.scrape.findAction(d.el, "advance", { depth: 8, enabledOnly: false });
+      var a = EPAI.scrape.findAction(d.el, "advance", { depth: 14, enabledOnly: false });
       if (a) advance = { label: a.label, enabled: !!a.enabled };
     }
     var fb = null;
@@ -167,11 +167,11 @@
     if (what === "submit") {
       found = scope ? EPAI.scrape.findAction(scope, "submit", { enabledOnly: false }) : null;
     } else if (what === "advance") {
-      found = scope ? EPAI.scrape.findAction(scope, "advance", { depth: 8, enabledOnly: false }) : null;
+      found = scope ? EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false }) : null;
     } else if (what === "finish") {
       found = EPAI.scrape.findDocumentAction("finish");
     } else if (what === "retry") {
-      found = scope ? EPAI.scrape.findAction(scope, "retry", { depth: 8, enabledOnly: false }) : null;
+      found = scope ? EPAI.scrape.findAction(scope, "retry", { depth: 14, enabledOnly: false }) : null;
     }
     if (!found) return { ok: false, reason: "not found" };
     if (!found.enabled) return { ok: false, reason: "disabled", label: found.label };
@@ -257,8 +257,8 @@
     var scope = d && d.el ? d.el : root.document.body;
     var found = null;
     if (what === "submit") found = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
-    else if (what === "advance") found = EPAI.scrape.findAction(scope, "advance", { depth: 8, enabledOnly: false });
-    else if (what === "retry") found = EPAI.scrape.findAction(scope, "retry", { depth: 8, enabledOnly: false });
+    else if (what === "advance") found = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
+    else if (what === "retry") found = EPAI.scrape.findAction(scope, "retry", { depth: 14, enabledOnly: false });
     else if (what === "finish") found = EPAI.scrape.findDocumentAction("finish");
     if (!found || !found.el) return false;
     try {
@@ -310,7 +310,13 @@
         w: br ? Math.round(br.width) : 0,
         h: br ? Math.round(br.height) : 0,
         pointerEvents: bcs ? bcs.pointerEvents : null,
-        opacity: bcs ? bcs.opacity : null
+        opacity: bcs ? bcs.opacity : null,
+        scrapeVisible: (function () { try { return EPAI.scrape.isVisible(btns[i]); } catch (e) { return "err"; } })(),
+        top: br ? Math.round(br.top) : null,
+        bottom: br ? Math.round(br.bottom) : null,
+        inCardScope: (function () {
+          try { return !!(d && d.el && d.el.contains(btns[i])); } catch (e) { return null; }
+        })()
       });
     }
     return out;
