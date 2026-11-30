@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    image: edpuzzle-auto:1.0.0
+    image: edpuzzle-auto:1.0.1
     container_name: edpuzzle-auto
     restart: unless-stopped
     ports:

@@ -46,7 +46,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Edpuzzle Auto",
-        version=os.environ.get("APP_VERSION", "1.0.0"),
+        version=os.environ.get("APP_VERSION", "1.0.1"),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
