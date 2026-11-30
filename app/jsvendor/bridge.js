@@ -91,6 +91,31 @@
   }
 
   /** One poll: everything the driver needs, in a single round trip. */
+  /**
+   * The container that holds the question text. Used when there is no card
+   * element (an answered card has no options and no editor to anchor on).
+   */
+  function promptScope(d) {
+    if (d && d.el && d.el.isConnected) return d.el;
+    var needle = d && d.text ? EPAI.key(d.text).slice(0, 40) : "";
+    if (!needle) return root.document.body;
+    var nodes = root.document.querySelectorAll("div,section,main,article");
+    var best = null;
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i];
+      if (el.closest && el.closest("#epai-root")) continue;
+      var t = String(el.textContent || "");
+      if (t.length > 12000) continue;
+      if (EPAI.key(t).indexOf(needle) < 0) continue;
+      if (!best || t.length < best.len) best = { el: el, len: t.length };
+    }
+    if (best) {
+      if (d) d.el = best.el;
+      return best.el;
+    }
+    return root.document.body;
+  }
+
   /** The bundled extension's panel floats over the card; hide it while the app drives. */
   function hideExtensionUi() {
     try {
@@ -113,10 +138,11 @@
     }
     var submit = null;
     var advance = null;
-    if (d && d.el) {
-      var s = EPAI.scrape.findAction(d.el, "submit", { enabledOnly: false });
+    if (d) {
+      var scope = promptScope(d);
+      var s = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
       if (s) submit = { label: s.label, enabled: !!s.enabled };
-      var a = EPAI.scrape.findAction(d.el, "advance", { depth: 14, enabledOnly: false });
+      var a = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
       if (a) advance = { label: a.label, enabled: !!a.enabled };
     }
     var fb = null;
@@ -288,7 +314,7 @@
 
   S.markAction = function (what) {
     var d = S.draft;
-    var scope = d && d.el ? d.el : root.document.body;
+    var scope = d ? promptScope(d) : root.document.body;
     var found = null;
     if (what === "submit") found = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
     else if (what === "advance") found = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
