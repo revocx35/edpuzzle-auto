@@ -193,11 +193,23 @@
   };
 
   S.loginWall = function () {
-    var href = String(root.location.href || "");
+    var doc = root.document;
+    var href = String((root.location && root.location.href) || "");
     if (/\/(login|signin|sign-in|auth)(\/|\?|$)/i.test(href)) return true;
     if (/accounts\.google\.com/.test(href)) return true;
-    var text = String((root.document.body && root.document.body.innerText) || "");
-    return /sign in with google|log in to edpuzzle|continue with google/i.test(text.slice(0, 3000));
+    try {
+      // A visible password field is the reliable signal: Edpuzzle's login page
+      // has no /login in the URL, and its text is cut off in the viewport.
+      var pw = doc && doc.querySelector('input[type="password"]');
+      if (pw && (pw.offsetParent !== null || pw.getClientRects().length > 0)) return true;
+      var email = doc && doc.querySelector('input[type="email"], input[name="identifier"]');
+      if (email && (email.offsetParent !== null || email.getClientRects().length > 0)) return true;
+    } catch (e) { /* ignore */ }
+    var text = String((doc && doc.body && doc.body.innerText) || "").slice(0, 4000);
+    if (/sign in with google|log in with google|continue with google|forgot your password|don't have an account/i.test(text)) {
+      return true;
+    }
+    return false;
   };
 
   S.ready = function () {
