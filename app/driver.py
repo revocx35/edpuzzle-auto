@@ -264,16 +264,31 @@ class Driver:
             return False
         return self._native_click(f'[data-ea-act="{what}"]')
 
-    def dump_card_html(self, limit: int = 24000) -> str:
+    def dump_card_html(self, question_text: str = "", limit: int = 24000) -> str:
         try:
             html = self.js("""
+            var q = String(arguments[0] || "");
             var d = __EA__.draft;
-            if (!d || !d.el) {
-              return String(document.body ? document.body.innerHTML : "").slice(0, 24000);
+            if (d && d.el) {
+              var scope = d.el.parentElement || d.el;
+              return String(scope.outerHTML || "").slice(0, 24000);
             }
-            var scope = d.el.parentElement || d.el;
-            return String(scope.outerHTML || "").slice(0, 24000);
-            """, new_sandbox=False)
+            // No card element: find the smallest container holding the prompt.
+            var probe = q.toLowerCase().slice(0, 40);
+            var best = null;
+            if (probe) {
+              var nodes = document.querySelectorAll("div,section,main,article");
+              for (var i = 0; i < nodes.length; i += 1) {
+                var el = nodes[i];
+                if (el.closest && el.closest("#epai-root")) continue;
+                var t = String(el.textContent || "").toLowerCase();
+                if (t.indexOf(probe) < 0 || t.length > 4000) continue;
+                if (!best || t.length < best.len) best = { el: el, len: t.length };
+              }
+            }
+            if (best) return String(best.el.outerHTML || "").slice(0, 24000);
+            return String(document.body ? document.body.innerHTML : "").slice(0, 6000);
+            """, question_text, new_sandbox=False)
             return str(html or "")[:limit]
         except Exception:  # noqa: BLE001
             return ""

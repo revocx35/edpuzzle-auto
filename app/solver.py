@@ -315,7 +315,7 @@ class Solver:
             if not self._dumped:
                 self._dumped = True
                 try:
-                    html = self.page.dump_card_html()
+                    html = self.page.dump_card_html(text)
                     if html and self.debug_path:
                         with open(self.debug_path, "w", encoding="utf-8") as fh:
                             fh.write(html)
