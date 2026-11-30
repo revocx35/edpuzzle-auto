@@ -262,6 +262,9 @@
     else if (what === "finish") found = EPAI.scrape.findDocumentAction("finish");
     if (!found || !found.el) return false;
     try {
+      found.el.scrollIntoView({ block: "center", inline: "center" });
+    } catch (e) { /* ignore */ }
+    try {
       found.el.setAttribute("data-ea-act", what);
       return !!(found.enabled === undefined ? true : found.enabled);
     } catch (e) {

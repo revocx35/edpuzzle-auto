@@ -393,13 +393,28 @@
     }
   }
 
+  /**
+   * Laid out at all? Action buttons live at the bottom of a tall card and are
+   * often below the fold; a WebDriver click scrolls them into view, so the
+   * viewport test used for detection must not hide them here.
+   */
+  function hasSize(el) {
+    if (!el || !el.isConnected || el.nodeType !== 1) return false;
+    let cs = null;
+    try { cs = getComputedStyle(el); } catch (err) { return false; }
+    if (!cs) return false;
+    if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return false;
+    const r = el.getBoundingClientRect();
+    return !!r && r.width >= 8 && r.height >= 8;
+  }
+
   /** Every classified button in a container, whether enabled or not. */
   function collectActions(container) {
     if (!container || !container.querySelectorAll) return [];
     const out = [];
     for (const el of container.querySelectorAll(ACTION_SELECTOR)) {
       if (el.closest && el.closest("#epai-root")) continue;
-      if (!isVisible(el)) continue;
+      if (!hasSize(el)) continue;
       const label = actionLabel(el);
       const kind = EPAI.classifyAction(label);
       if (!kind) continue;
@@ -671,6 +686,7 @@
     findDocumentAction: findDocumentAction,
     actionLabel: actionLabel,
     isVisible: isVisible,
+    hasSize: hasSize,
     _collectCandidates: collectCandidates
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
