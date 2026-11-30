@@ -249,6 +249,9 @@ class Solver:
 
     def _start_playback(self) -> None:
         video = self.page.video_state()
+        if video is None:
+            # No player on the page: the loop reopens it from the overview.
+            return
         if self._video_done(video):
             if not self._play_warned:
                 self._play_warned = True

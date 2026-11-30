@@ -350,6 +350,7 @@ def test_solver_stops_when_the_assignment_is_already_watched():
             return {"percent": 100, "resume": True, "onOverview": True}
 
     page = WatchedPage()
+    page.phase = "done"
     result = Solver(page=page, llm=FakeLLM(),
                     limits=Limits(tick=0.01, submit_delay=0)).run(
         "https://edpuzzle.com/assignments/x/watch")
