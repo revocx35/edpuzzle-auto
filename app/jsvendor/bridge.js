@@ -138,6 +138,14 @@
           }
         }
       }
+      // Open-ended questions have no options at all; their answered state shows
+      // the submitted answer ("TO BE GRADED"/"YOUR ANSWER") instead.
+      if (!alreadyAnswered && !locked) {
+        var bodyText = String((doc.body && doc.body.innerText) || "");
+        if (/TO BE GRADED|YOUR ANSWER|CORRECT ANSWER/i.test(bodyText)) {
+          alreadyAnswered = true;
+        }
+      }
     } catch (e) { /* ignore */ }
 
     return {
