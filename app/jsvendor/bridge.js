@@ -112,7 +112,28 @@
     } catch (e) {
       fin = null;
     }
+    // A replayed question is read-only: Edpuzzle renders the old feedback and
+    // disables the inputs, so nothing can be selected any more.
+    var alreadyAnswered = false;
+    var locked = false;
+    try {
+      var doc = root.document;
+      alreadyAnswered = !!doc.querySelector('[data-test-id="feedback-content"]');
+      var inputs = doc.querySelectorAll('input[type="radio"][name="single-choice"],' +
+        'input[type="checkbox"][name*="choice"]');
+      if (inputs.length) {
+        locked = true;
+        for (var k = 0; k < inputs.length; k += 1) {
+          if (!inputs[k].disabled && !inputs[k].getAttribute("aria-disabled")) {
+            locked = false;
+            break;
+          }
+        }
+      }
+    } catch (e) { /* ignore */ }
+
     return {
+      already_answered: alreadyAnswered || locked,
       url: String(root.location && root.location.href || ""),
       title: String(root.document.title || ""),
       question: brief(d),

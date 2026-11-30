@@ -284,6 +284,17 @@ class Solver:
 
         if not self.current or self.current.signature != signature:
             self.current = QuestionState(signature=signature, text=text, options=options)
+            if poll.get("already_answered"):
+                # Edpuzzle is replaying a question that was answered before: the
+                # inputs are disabled, so clicking can never select anything.
+                result = self._click_action("advance")
+                if result.get("ok"):
+                    self.totals.answered += 1
+                    self.event("Question was already answered — continued past it.", "info")
+                    self.current = None
+                else:
+                    self.event("Question already answered and no Continue button — waiting.", "warn")
+                return True
             if not self._dumped:
                 self._dumped = True
                 try:

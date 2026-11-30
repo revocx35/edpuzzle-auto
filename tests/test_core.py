@@ -114,6 +114,7 @@ class FakePage:
         self.video = {"t": 10.0, "d": 600.0, "paused": True, "ended": False}
         self.plays = 0
         self.login = False
+        self.already_answered = False
 
     # driver contract used by Solver
     def navigate(self, url):
@@ -152,6 +153,7 @@ class FakePage:
             "submit": {"label": "Submit", "enabled": any(self.selected)},
             "advance": {"label": "Continue", "enabled": self.advance},
             "feedback": self.feedback,
+            "already_answered": self.already_answered,
             "finish": self.finish if self.finish_pending else None,
             "video": dict(self.video),
             "body": "",
@@ -321,3 +323,15 @@ def test_solver_prefers_native_clicks():
     assert ("option", 0) in page.native_clicks
     assert ("submit",) in page.native_clicks
     assert ("advance",) in page.native_clicks
+
+
+def test_solver_skips_a_question_that_was_already_answered():
+    """A replayed question is read-only: no model call, just Continue."""
+    page = FakePage()
+    page.already_answered = True
+    llm = FakeLLM()
+    result = run_solver(page, llm)
+    assert llm.calls == 0, "no model call for a question that is already answered"
+    assert ("advance",) in page.clicks
+    assert ("submit",) not in page.clicks
+    assert result["answered"] == 1
