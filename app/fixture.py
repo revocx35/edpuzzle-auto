@@ -121,6 +121,7 @@ FIXTURE_HTML = """<!doctype html>
     editorEl.innerHTML = "";
     feedbackEl.textContent = "";
     feedbackEl.className = "feedback";
+    feedbackEl.removeAttribute("data-test-id");
     continueEl.classList.add("hidden");
     submitEl.disabled = true;
     if (q.open) {
