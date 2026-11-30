@@ -39,13 +39,29 @@ return {t: Number(v.currentTime)||0, d: Number(v.duration)||0,
 HAS_BRIDGE_JS = "return typeof __EA__ !== 'undefined' && typeof __EA__.poll === 'function';"
 
 PLAY_JS = """
+var sel = ['[aria-label*="play" i]', 'button[title*="play" i]', '.ytp-large-play-button',
+           '.ytp-play-button', '[data-testid*="play" i]', 'button.play', '.vjs-big-play-button'];
+// A visible play button is the most reliable gesture target (an embed refuses a
+// bare play() call, and Edpuzzle shows its own poster button).
+for (var i = 0; i < sel.length; i += 1) {
+  var btn = document.querySelector(sel[i]);
+  if (btn) {
+    var r = btn.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0) {
+      try { btn.click(); } catch (e) {}
+      var vv = document.querySelector('video');
+      if (vv) { vv.muted = true; try { vv.play(); } catch (e) {} }
+      return {ok:true, via: sel[i], paused: vv ? !!vv.paused : null};
+    }
+  }
+}
 var v = document.querySelector('video');
 if (!v) return {ok:false, reason:'no video'};
 if (!v.paused && !v.ended) return {ok:true, already:true};
 v.muted = true;
 try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch (e) {}
 try { v.click(); } catch (e) {}
-return {ok:true, paused: !!v.paused, t: Number(v.currentTime)||0};
+return {ok:true, via:'video', paused: !!v.paused, t: Number(v.currentTime)||0};
 """
 
 

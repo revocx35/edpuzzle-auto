@@ -170,6 +170,18 @@
 
   /** Start or resume playback from a real click/gesture context. */
   S.play = function () {
+    var selectors = ['[aria-label*="play" i]', 'button[title*="play" i]', '.ytp-large-play-button',
+                     '.ytp-play-button', '[data-testid*="play" i]', '.vjs-big-play-button'];
+    for (var i = 0; i < selectors.length; i += 1) {
+      var btn = root.document.querySelector(selectors[i]);
+      if (!btn) continue;
+      var r = btn.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      try { btn.click(); } catch (e) { /* ignore */ }
+      var vv = videoEl();
+      if (vv) { vv.muted = true; try { vv.play(); } catch (e) { /* ignore */ } }
+      return { ok: true, via: selectors[i] };
+    }
     var v = videoEl();
     if (!v) return { ok: false, reason: "no video in this document" };
     if (!v.paused && !v.ended) return { ok: true, already: true };
