@@ -319,6 +319,18 @@
     return n;
   };
 
+  /** Edpuzzle's own progress figure on the assignment page ("Progress 100%"). */
+  S.pageState = function () {
+    var text = String((root.document.body && root.document.body.innerText) || "");
+    var m = /Progress\s*[^\d]{0,20}(\d{1,3})\s*%/i.exec(text);
+    var hasVideo = !!videoEl();
+    return {
+      percent: m ? Number(m[1]) : null,
+      resume: !hasVideo && /\bResume\b/i.test(text),
+      onOverview: !hasVideo,
+    };
+  };
+
   S.markAction = function (what) {
     var d = S.draft;
     var scope = d ? promptScope(d) : root.document.body;

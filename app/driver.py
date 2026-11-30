@@ -308,6 +308,10 @@ class Driver:
     def configure_quiz(self, quiz: dict) -> int:
         return int(self.call("configure", quiz, default=0) or 0)
 
+    def page_state(self) -> dict:
+        state = self.call("pageState", default={}) or {}
+        return state if isinstance(state, dict) else {}
+
     def login_wall(self) -> bool:
         return bool(self.call("loginWall", default=False))
 

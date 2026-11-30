@@ -165,6 +165,9 @@ class FakePage:
     def native_click(self, what):
         return False
 
+    def page_state(self):
+        return {"percent": None, "resume": False, "onOverview": False}
+
     def dump_card(self):
         return {"page": "fake"}
 
@@ -335,6 +338,23 @@ def test_solver_finishes_a_video_it_has_already_watched():
     result = solver.run("https://edpuzzle.com/assignments/x/watch")
     assert result["state"] == "succeeded"
     assert page.plays == 0, "an ended video must never be played again"
+
+
+def test_solver_stops_when_the_assignment_is_already_watched():
+    """Overview at 100% with no player: nothing left to do, do not reopen it."""
+    class WatchedPage(FakePage):
+        def video_state(self):
+            return None
+
+        def page_state(self):
+            return {"percent": 100, "resume": True, "onOverview": True}
+
+    page = WatchedPage()
+    result = Solver(page=page, llm=FakeLLM(),
+                    limits=Limits(tick=0.01, submit_delay=0)).run(
+        "https://edpuzzle.com/assignments/x/watch")
+    assert result["state"] == "succeeded"
+    assert page.plays == 0
 
 
 def test_solver_skips_a_question_that_was_already_answered():

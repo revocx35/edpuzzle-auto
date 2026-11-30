@@ -213,10 +213,15 @@ class Solver:
                 elif video is None and self._saw_end:
                     # Edpuzzle put us back on the overview: the film is over.
                     return self._success("videoended", "")
-                elif video is None and time.time() - last_play > 15:
-                    # Still on the overview (or a dead player): try to open it again.
-                    self._ensure_player(timeout=8)
-                    last_play = time.time()
+                elif video is None:
+                    # Back on the overview. If Edpuzzle reports the assignment as
+                    # watched, there is nothing left to play.
+                    state = self.page.page_state()
+                    if state.get("percent") is not None and state["percent"] >= 100:
+                        return self._success("assignmentcomplete", "")
+                    if time.time() - last_play > 15:
+                        self._ensure_player(timeout=8)
+                        last_play = time.time()
 
             if time.time() - last_progress > 6 * 60:
                 raise JobError(
