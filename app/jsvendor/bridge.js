@@ -47,6 +47,52 @@
   }
 
   /** Pick the current question: API list at the playhead first, DOM second. */
+  /**
+   * A free-response card found from the DOM alone, for when Edpuzzle's question
+   * list is unavailable: an editor inside a question-ish container, with the
+   * card's own text as the prompt.
+   */
+  function detectEditorCard() {
+    var doc = root.document;
+    var eds;
+    try {
+      eds = doc.querySelectorAll('textarea,[contenteditable="true"],[role="textbox"],.ProseMirror');
+    } catch (e) {
+      return null;
+    }
+    for (var i = 0; i < eds.length; i += 1) {
+      var ed = eds[i];
+      if (ed.closest && ed.closest("#epai-root")) continue;
+      if (ed.disabled || ed.readOnly) continue;
+      var r = ed.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      var card = null;
+      var node = ed.parentElement;
+      for (var up = 0; up < 8 && node && node !== doc.body; up += 1) {
+        var marks = String(node.className || "") + " " +
+          String(node.getAttribute ? (node.getAttribute("role") || "") : "");
+        if (/(question|quiz|modal|overlay|dialog)/i.test(marks)) { card = node; break; }
+        node = node.parentElement;
+      }
+      if (!card) card = ed.closest("section,form") || ed.parentElement;
+      if (!card) continue;
+      var text = "";
+      try {
+        var clone = card.cloneNode(true);
+        var inner = clone.querySelectorAll("textarea,[contenteditable],[role=\"textbox\"]");
+        for (var k = 0; k < inner.length; k += 1) inner[k].textContent = "";
+        text = String(clone.textContent || "").replace(/\s+/g, " ").trim();
+      } catch (e) {
+        text = "";
+      }
+      text = text.replace(/\b(submit|submit answers for review|continue|finish|check|try again|rewatch)\b/gi, " ")
+                 .replace(/\s+/g, " ").trim().slice(0, 400);
+      if (text.length < 6) continue;
+      return { text: text, options: [], el: card, signature: "editor:" + EPAI.key(text) };
+    }
+    return null;
+  }
+
   function pick(timeHint) {
     var questions = (S.quiz && S.quiz.questions) || [];
     var t = Number(timeHint);
@@ -83,8 +129,15 @@
         }
       }
     }
+    var fromDom = null;
     try {
-      return EPAI.scrape.detect();
+      fromDom = EPAI.scrape.detect();
+    } catch (e) {
+      fromDom = null;
+    }
+    if (fromDom) return fromDom;
+    try {
+      return detectEditorCard();
     } catch (e) {
       return null;
     }
