@@ -148,7 +148,7 @@ class FakePage:
             "url": self.url,
             "title": "Test video",
             "question": None if done else {"text": "What is work?", "options": ["W=F*d", "W=m*a"],
-                                           "signature": "q1"},
+                                           "signature": "q1", "el": True},
             "selected": list(self.selected),
             "submit": {"label": "Submit", "enabled": any(self.selected)},
             "advance": {"label": "Continue", "enabled": self.advance},

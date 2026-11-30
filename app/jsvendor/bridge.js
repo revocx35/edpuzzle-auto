@@ -22,7 +22,8 @@
 
   function brief(d) {
     if (!d) return null;
-    return { text: d.text, options: optionTexts(d), signature: d.signature || "" };
+    return { text: d.text, options: optionTexts(d), signature: d.signature || "",
+             el: !!(d.el && d.el.isConnected) };
   }
 
   function videoEl() {

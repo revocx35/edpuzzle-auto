@@ -92,6 +92,8 @@ class Solver:
         self.video_title = ""
         self.debug_path = debug_path
         self.skipped: set[str] = set()
+        self._missing_card_logged = False
+        self._missing_card_at = 0.0
         self._dumped = False
 
     # ------------------------------------------------------------------ events
@@ -280,6 +282,17 @@ class Solver:
         """Advance the state machine by at most one action. Returns True if it acted."""
         l = self.limits
         text = str(question.get("text") or "")
+        if not question.get("el"):
+            # The question list is known before Edpuzzle renders the card, and
+            # clicking or typing into a card that is not there cannot work.
+            if not self._missing_card_logged:
+                self._missing_card_logged = True
+                self._missing_card_at = now
+            elif now - self._missing_card_at > 60:
+                self._missing_card_at = now
+                self.event("Question is due but its card has not appeared yet — waiting.", "warn")
+            return False
+        self._missing_card_logged = False
         options = [str(o) for o in (question.get("options") or [])]
         signature = str(question.get("signature") or answers.key(text))
 
