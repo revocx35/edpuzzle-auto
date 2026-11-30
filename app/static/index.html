@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edpuzzle Auto</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark">EA</div>
+    <div>
+      <h1>Edpuzzle Auto</h1>
+      <small>hands-free assignment runner</small>
+    </div>
+  </div>
+  <nav class="tabs">
+    <a href="/" class="active">Jobs</a>
+    <a href="/settings">Settings</a>
+  </nav>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>New run</h2>
+    <form id="newJob" class="row" autocomplete="off">
+      <label class="field" style="flex:1 1 420px">
+        <span>Assignment link</span>
+        <input id="url" type="url" placeholder="https://edpuzzle.com/assignments/abc123/watch" spellcheck="false">
+      </label>
+      <label class="field" style="flex:0 1 220px">
+        <span>Label (optional)</span>
+        <input id="label" type="text" placeholder="Biology — cell energy">
+      </label>
+      <button class="primary" id="submit" type="submit" style="margin-top:18px">Solve it</button>
+    </form>
+    <p class="hint" style="margin-top:12px">
+      The browser is a real Firefox signed in to Edpuzzle. Not signed in yet?
+      <a href="#" id="signin">Open the Edpuzzle login</a> in the live view and sign in with Google once —
+      the session is kept in the container.
+    </p>
+    <p id="formError" class="notice err" hidden></p>
+  </section>
+
+  <section class="grid2">
+    <div class="panel">
+      <h2>Live view</h2>
+      <div class="live-wrap" id="liveWrap">
+        <div class="live-empty" id="liveEmpty">
+          <div>
+            <p style="margin:0 0 10px">Watch the container's Firefox.</p>
+            <button id="showLive" class="small">Start live view</button>
+          </div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <span class="pill"><span class="dot" id="browserDot"></span><span id="browserText">browser</span></span>
+        <button class="small ghost" id="hideLive">Stop</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Now</h2>
+      <div class="detail">
+        <div class="row">
+          <span class="state" id="curState">idle</span>
+          <span class="pill" id="curProgress" hidden></span>
+        </div>
+        <p class="hint" id="curMessage">Nothing running. Paste a link above, or let an agent push one over MCP.</p>
+        <div class="kv" id="curUrlRow" hidden><span class="k">Link</span><span class="mono" id="curUrl"></span></div>
+        <div class="row" id="curActions" hidden>
+          <button class="small" id="cancelBtn">Cancel job</button>
+        </div>
+        <div class="log" id="log">waiting…</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Jobs</h2>
+    <table class="jobs">
+      <thead>
+        <tr><th>Created</th><th>State</th><th>Link</th><th>Progress</th><th>Message</th></tr>
+      </thead>
+      <tbody id="jobsBody">
+        <tr><td colspan="5" class="hint">No jobs yet.</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel" id="shotPanel" hidden>
+    <h2>Last frame</h2>
+    <img class="shot" id="shot" alt="Screenshot of the assignment at the end of the run">
+  </section>
+</main>
+
+<footer class="foot">Edpuzzle Auto — a real browser, a real submission. Use it only where you are allowed to.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

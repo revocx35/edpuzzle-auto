@@ -1,0 +1,257 @@
+"""Unit tests for URL validation, answer parsing, the store and the solver.
+
+No browser and no network: the solver is driven against a scripted fake page,
+which is the same contract the Marionette driver implements.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import answers, urls  # noqa: E402
+from app.solver import JobError, Limits, Solver  # noqa: E402
+from app.store import Store  # noqa: E402
+
+
+# ----------------------------------------------------------------- urls
+def test_accepts_edpuzzle_assignment_links():
+    assert urls.check("https://edpuzzle.com/assignments/abc123/watch") == \
+        "https://edpuzzle.com/assignments/abc123/watch"
+    assert urls.check("edpuzzle.com/assignments/abc123/watch") == \
+        "https://edpuzzle.com/assignments/abc123/watch"
+    assert urls.check("http://edpuzzle.com/assignments/64f0a/watch?attachmentId=x").startswith("https://")
+
+
+@pytest.mark.parametrize("bad", [
+    "",
+    "https://example.com/assignments/abc/watch",
+    "https://edpuzzle.com/",
+    "https://edpuzzle.com/teacher/class",
+    "javascript:alert(1)",
+])
+def test_rejects_everything_else(bad):
+    with pytest.raises(urls.BadUrl):
+        urls.check(bad)
+
+
+# -------------------------------------------------------------- answers
+def test_parse_json_loose_survives_fences_and_prose():
+    assert answers.parse_json_loose('```json\n{"answer_indices":[1]}\n```')["answer_indices"] == [1]
+    assert answers.parse_json_loose('Sure: {"answer_text":"B"} done')["answer_text"] == "B"
+
+
+def test_coerce_answer_maps_letters_text_and_indices():
+    options = ["Photosynthesis", "Respiration", "Diffusion"]
+    a = answers.coerce_answer({"answer_index": 1, "confidence": 82}, options)
+    assert a["indices"] == [1] and a["text"] == "Respiration" and a["confidence"] == pytest.approx(0.82)
+
+    b = answers.coerce_answer({"answer_text": "C. Diffusion"}, options)
+    assert b["indices"] == [2]
+
+    c = answers.coerce_answer({"answer": "photosynthesis"}, options)
+    assert c["indices"] == [0]
+
+
+def test_coerce_answer_keeps_free_text():
+    a = answers.coerce_answer({"answer_text": "Light drives photosynthesis."}, [])
+    assert a["indices"] == [] and "photosynthesis" in a["text"]
+
+
+def test_build_prompt_states_the_contract():
+    system, user = answers.build_prompt("Cell energy", "What is work?", ["W=F*d", "W=m*a"])
+    assert "JSON" in user and "0) W=F*d" in user
+    assert "Cell energy" in user
+    assert "quiz" in system.lower()
+
+
+# ---------------------------------------------------------------- store
+def test_store_job_lifecycle(tmp_path):
+    store = Store(str(tmp_path / "app.db"))
+    assert store.token(), "a bearer token is generated on first boot"
+
+    job = store.create_job("https://edpuzzle.com/assignments/x/watch", "biology", "api")
+    assert job["state"] == "queued"
+    assert store.next_queued()["id"] == job["id"]
+
+    store.update_job(job["id"], state="running", started_at=time.time())
+    assert store.job(job["id"])["state"] == "running"
+    assert store.requeue_running() == 1
+    assert store.job(job["id"])["state"] == "failed"
+
+    store.event(job["id"], "hello", level="ok")
+    assert store.events(job["id"])[-1]["message"] == "hello"
+
+    assert store.cancel(job["id"]) is False, "terminal jobs cannot be cancelled"
+
+
+def test_store_ignores_unknown_fields(tmp_path):
+    store = Store(str(tmp_path / "app.db"))
+    job = store.create_job("https://edpuzzle.com/assignments/x/watch")
+    store.update_job(job["id"], state="queued", id="hijack", url="http://evil")
+    row = store.job(job["id"])
+    assert row["url"] == "https://edpuzzle.com/assignments/x/watch"
+
+
+# --------------------------------------------------------------- solver
+class FakePage:
+    """Scripted Edpuzzle page: one question, then a Finish button."""
+
+    def __init__(self, verdict="correct"):
+        self.verdict = verdict
+        self.url = ""
+        self.phase = "answer"
+        self.selected = [False, False]
+        self.feedback = None
+        self.advance = False
+        self.finish = {"label": "Finish"}
+        self.finish_pending = False
+        self.clicks: list[tuple] = []
+        self.video = {"t": 10.0, "d": 600.0, "paused": True, "ended": False}
+        self.plays = 0
+        self.login = False
+
+    # driver contract used by Solver
+    def navigate(self, url):
+        self.url = url
+
+    def wait_for_document(self, timeout=60):
+        return None
+
+    def ensure_bridge(self):
+        return True
+
+    def login_wall(self):
+        return self.login
+
+    def title(self):
+        return "Test video"
+
+    def video_state(self):
+        return dict(self.video)
+
+    def configure_quiz(self, quiz):
+        return len(quiz.get("questions") or [])
+
+    def play(self):
+        self.plays += 1
+        return {"ok": True}
+
+    def poll(self, time_hint=None):
+        done = self.phase == "done"
+        return {
+            "url": self.url,
+            "title": "Test video",
+            "question": None if done else {"text": "What is work?", "options": ["W=F*d", "W=m*a"],
+                                           "signature": "q1"},
+            "selected": list(self.selected),
+            "submit": {"label": "Submit", "enabled": any(self.selected)},
+            "advance": {"label": "Continue", "enabled": self.advance},
+            "feedback": self.feedback,
+            "finish": self.finish if self.finish_pending else None,
+            "video": dict(self.video),
+            "body": "",
+        }
+
+    def call(self, method, *args, default=None):
+        if method == "clickOption":
+            self.selected[args[0]] = True
+            self.clicks.append(("option", args[0]))
+            return {"ok": True}
+        if method == "click":
+            what = args[0]
+            if what == "submit":
+                self.clicks.append(("submit",))
+                self.phase = "feedback"
+                self.feedback = {"kind": self.verdict, "text": self.verdict.title()}
+                self.advance = True
+                return {"ok": True, "label": "Submit"}
+            if what == "advance":
+                self.clicks.append(("advance",))
+                self.phase = "done"
+                self.finish_pending = True
+                return {"ok": True, "label": "Continue"}
+            if what == "retry":
+                self.clicks.append(("retry",))
+                self.feedback = None
+                self.advance = False
+                self.selected = [False, False]
+                self.phase = "answer"
+                return {"ok": True, "label": "Try again"}
+            if what == "finish":
+                self.clicks.append(("finish",))
+                self.finish = None
+                self.finish_pending = False
+                return {"ok": True, "label": "Finish"}
+        if method == "play":
+            self.plays += 1
+            return {"ok": True}
+        return default or {}
+
+
+class FakeLLM:
+    def __init__(self, indices=(0,)):
+        self.indices = list(indices)
+        self.calls = 0
+
+    def configured(self):
+        return True
+
+    def complete(self, system, user):
+        self.calls += 1
+        return '{"answer_indices": [%d], "answer_text": "W=F*d", "confidence": 0.9}' % self.indices[0]
+
+
+def run_solver(page, llm, retries=1):
+    solver = Solver(page=page, llm=llm,
+                    limits=Limits(tick=0.01, submit_delay=0, feedback_timeout=3,
+                                  retries_per_question=retries))
+    return solver.run("https://edpuzzle.com/assignments/x/watch")
+
+
+def test_solver_selects_submits_and_continues():
+    page = FakePage()
+    result = run_solver(page, FakeLLM())
+    assert result["state"] == "succeeded"
+    assert ("option", 0) in page.clicks
+    assert page.clicks.count(("submit",)) == 1
+    assert ("advance",) in page.clicks
+    assert page.clicks[-1] == ("finish",)
+    assert result["answered"] == 1
+
+
+def test_solver_retries_a_wrong_answer_once():
+    page = FakePage(verdict="incorrect")
+    llm = FakeLLM()
+    solver = Solver(page=page, llm=llm,
+                    limits=Limits(tick=0.01, submit_delay=0, feedback_timeout=3,
+                                  retries_per_question=1))
+    result = solver.run("https://edpuzzle.com/assignments/x/watch")
+    # First submit is wrong, retry is offered, the second option is tried, then the
+    # page reports "incorrect" again and the solver moves on instead of looping.
+    assert ("retry",) in page.clicks
+    assert ("option", 1) in page.clicks
+    assert page.clicks.count(("submit",)) == 2
+    assert result["state"] == "succeeded"
+
+
+def test_solver_stops_when_edpuzzle_asks_for_a_login():
+    page = FakePage()
+    page.login = True
+    with pytest.raises(JobError) as err:
+        run_solver(page, FakeLLM())
+    assert err.value.code == "login_required"
+
+
+def test_solver_refuses_to_finish_before_the_last_question():
+    solver = Solver(page=FakePage(), llm=FakeLLM())
+    solver.total_questions = 3
+    solver.totals.answered = 1
+    assert solver._can_finish({"ended": False}) is False
+    assert solver._can_finish({"ended": True}) is True
+    solver.totals.answered = 3
+    assert solver._can_finish({"ended": False}) is True

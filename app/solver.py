@@ -1,0 +1,428 @@
+"""The job solver: drive one Edpuzzle assignment to completion.
+
+Sequence per question:
+    detect -> ask the model -> click the option (or type the answer)
+    -> wait for Submit to enable -> press it once -> read the verdict
+    -> press Continue / Next question -> next question
+and at the end, press Finish once.
+
+Every DOM detail comes from the page bridge (jsvendor/), which is the tested
+edpuzzle_ai detection code. This module owns only pacing, retries and limits.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+from . import answers
+from .llm import LlmError
+
+
+class JobError(RuntimeError):
+    def __init__(self, message: str, code: str = "job_error"):
+        super().__init__(message)
+        self.code = code
+
+
+class Cancelled(RuntimeError):
+    pass
+
+
+@dataclass
+class Limits:
+    max_seconds: int = 45 * 60
+    tick: float = 1.2
+    submit_delay: float = 0.8
+    select_tries: int = 3
+    submit_waits: int = 14
+    feedback_timeout: float = 14.0
+    no_question_play_after: float = 12.0
+    retries_per_question: int = 1
+    finish_grace: float = 60.0
+
+
+@dataclass
+class Totals:
+    answered: int = 0
+    submitted: int = 0
+    correct: int = 0
+    wrong: int = 0
+    asked: int = 0
+
+
+@dataclass
+class QuestionState:
+    signature: str
+    text: str
+    options: list[str]
+    chosen: list[int] = field(default_factory=list)
+    declined: list[int] = field(default_factory=list)
+    answer: dict = field(default_factory=dict)
+    phase: str = "answer"  # answer | submit | wait
+    select_tries: int = 0
+    submit_waits: int = 0
+    retries: int = 0
+    submitted_at: float = 0.0
+    last_action: float = 0.0
+
+
+class Solver:
+    """Runs a single job. `page` is a Driver (or a fake with the same methods)."""
+
+    def __init__(
+        self,
+        page: Any,
+        llm: Any,
+        on_event: Callable[[str, str, dict], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+        limits: Limits | None = None,
+    ):
+        self.page = page
+        self.llm = llm
+        self.limits = limits or Limits()
+        self._on_event = on_event or (lambda message, level, data: None)
+        self._should_stop = should_stop or (lambda: False)
+        self.totals = Totals()
+        self.current: Optional[QuestionState] = None
+        self.cache: dict[str, dict] = {}
+        self.total_questions = 0
+        self.video_title = ""
+
+    # ------------------------------------------------------------------ events
+    def event(self, message: str, level: str = "info", **data: Any) -> None:
+        self._on_event(message, level, {**data, **self.snapshot()})
+
+    def snapshot(self) -> dict:
+        return {
+            "answered": self.totals.answered,
+            "submitted": self.totals.submitted,
+            "correct": self.totals.correct,
+            "wrong": self.totals.wrong,
+            "question": self.current.text[:120] if self.current else "",
+        }
+
+    def check_stop(self) -> None:
+        if self._should_stop():
+            raise Cancelled("cancelled")
+
+    # -------------------------------------------------------------------- main
+    def run(self, url: str, fetch_quiz=None) -> dict:
+        l = self.limits
+        deadline = time.time() + l.max_seconds
+
+        self.event("Opening the assignment in Firefox.", "info")
+        self.page.navigate(url)
+        self.page.wait_for_document(timeout=60)
+        self.page.ensure_bridge()
+
+        if self.page.login_wall():
+            raise JobError(
+                "Edpuzzle is asking for a sign-in. Open the live view, sign in with the "
+                "Google account once, then re-run the job.", "login_required")
+
+        self.video_title = self.page.title() or ""
+        if fetch_quiz:
+            quiz, quiz_error = fetch_quiz(self.page)
+            if quiz and quiz.get("questions"):
+                self.total_questions = len(quiz["questions"])
+                self.page.configure_quiz(quiz)
+                if quiz.get("title"):
+                    self.video_title = quiz["title"]
+                self.event(f"Loaded {self.total_questions} question(s) from Edpuzzle.", "info")
+            elif quiz_error:
+                self.event(f"Question list unavailable ({quiz_error}); reading it from the page.",
+                           "warn")
+
+        self._start_playback()
+        started = time.time()
+        last_play = started
+        last_progress = started
+        finish_clicked_at = 0.0
+        finish_label = ""
+
+        while True:
+            self.check_stop()
+            now = time.time()
+            if now > deadline:
+                raise JobError(
+                    f"Timed out after {l.max_seconds // 60} minutes. "
+                    f"{self.totals.answered} question(s) answered.", "timeout")
+
+            video = self.page.video_state()
+            poll = self.page.poll(video.get("t") if isinstance(video, dict) else None)
+            if not poll:
+                # Page navigated (or lost the bridge): re-inject and look again.
+                self.page.ensure_bridge()
+                time.sleep(l.tick)
+                continue
+
+            if self.page.login_wall():
+                raise JobError(
+                    "Edpuzzle dropped the session and is asking for a sign-in. "
+                    "Open the live view, sign in, then re-run the job.", "login_required")
+
+            question = poll.get("question")
+            if question and question.get("text"):
+                if self._handle_question(question, poll, now):
+                    last_progress = time.time()
+            else:
+                self.current = None
+                finished = poll.get("finish")
+                if finished and not finish_clicked_at:
+                    if self._can_finish(video):
+                        result = self.page.call("click", "finish", default={}) or {}
+                        finish_clicked_at = time.time()
+                        finish_label = str(result.get("label") or "Finish")
+                        if result.get("ok"):
+                            self.event(f"Pressed “{finish_label}” — waiting for the results screen.",
+                                       "ok")
+                            self.totals.submitted += 1
+                        else:
+                            self.event(
+                                f"Could not press “{finish_label}” ({result.get('reason', 'unknown')}).",
+                                "warn")
+                elif finish_clicked_at:
+                    if not finished:
+                        # The Finish button is gone: Edpuzzle moved on to the results screen.
+                        return self._success("assignmentsubmitted", finish_label)
+                    if now - finish_clicked_at > 8:
+                        raise JobError(
+                            "Pressed Finish but the button is still on the page — "
+                            "check the live view and submit it by hand.", "finish_stuck")
+                elif video and video.get("ended"):
+                    if now - last_progress > l.finish_grace:
+                        return self._success("videoended", "")
+
+                if video and video.get("paused") and not video.get("ended"):
+                    if time.time() - last_play > 15:
+                        self._start_playback()
+                        last_play = time.time()
+
+            if time.time() - last_progress > 6 * 60:
+                raise JobError(
+                    "No progress for 6 minutes — stopped. " + self._stuck_hint(poll), "stuck")
+
+            time.sleep(l.tick)
+
+    # ----------------------------------------------------------------- helpers
+    def _start_playback(self) -> None:
+        result = self.page.play()
+        if isinstance(result, dict) and result.get("ok"):
+            if not result.get("already"):
+                self.event("Started playback.", "info")
+        else:
+            reason = (result or {}).get("reason") if isinstance(result, dict) else "no video"
+            self.event(f"Could not start playback yet ({reason}); will retry.", "warn")
+
+    def _can_finish(self, video: Any) -> bool:
+        if self.total_questions:
+            if self.totals.answered < self.total_questions and not (video and video.get("ended")):
+                return False
+            return True
+        # No question list (page hook blocked): require at least one answered
+        # question or the end of the video before pressing Finish.
+        return self.totals.answered > 0 or bool(video and video.get("ended"))
+
+    def _stuck_hint(self, poll: dict) -> str:
+        if poll.get("question"):
+            return f"Question on screen: “{str(poll['question'].get('text', ''))[:80]}”."
+        if poll.get("video") and poll["video"].get("paused"):
+            return "The video is paused and no question is visible."
+        return "The page shows no question and no playable video."
+
+    def _success(self, reason: str, finish_label: str) -> dict:
+        if reason == "assignmentsubmitted":
+            message = f"Assignment submitted ({self.totals.answered} question(s), " \
+                      f"{self.totals.correct} marked correct)."
+        else:
+            message = f"Video ended and Edpuzzle shows no Finish button. " \
+                      f"{self.totals.answered} question(s) answered."
+        self.event(message, "ok")
+        return {
+            "state": "succeeded",
+            "message": message,
+            "answered": self.totals.answered,
+            "submitted": self.totals.submitted,
+            "correct": self.totals.correct,
+            "wrong": self.totals.wrong,
+        }
+
+    # ---------------------------------------------------------------- question
+    def _handle_question(self, question: dict, poll: dict, now: float) -> bool:
+        """Advance the state machine by at most one action. Returns True if it acted."""
+        l = self.limits
+        text = str(question.get("text") or "")
+        options = [str(o) for o in (question.get("options") or [])]
+        signature = str(question.get("signature") or answers.key(text))
+
+        if not self.current or self.current.signature != signature:
+            self.current = QuestionState(signature=signature, text=text, options=options)
+            self.event(f"Question detected: “{answers.norm(text)[:90]}”.", "info")
+            self.current.last_action = 0.0
+            self._ensure_answer(self.current)
+            return True
+
+        st = self.current
+        if st.phase == "answer":
+            return self._step_answer(st, poll, now)
+        if st.phase == "submit":
+            return self._step_submit(st, poll, now)
+        if st.phase in ("wait", "advancing"):
+            return self._step_feedback(st, poll, now)
+        return False
+
+    def _ensure_answer(self, st: QuestionState) -> None:
+        if st.answer:
+            return
+        cached = self.cache.get(st.signature)
+        if cached:
+            st.answer = cached
+            st.chosen = list(cached.get("indices") or [])
+            self.event("Using the cached answer for this question.", "info")
+            return
+        if not self.llm.configured():
+            raise JobError("No model key configured. Open Settings, add the key, try again.",
+                           "not_configured")
+        system, user = answers.build_prompt(self.video_title, st.text, st.options)
+        self.totals.asked += 1
+        self.event("Asking the model…", "info")
+        try:
+            raw = self.llm.complete(system, user)
+        except LlmError as exc:
+            raise JobError(f"Model call failed: {exc}", exc.code) from exc
+        parsed = answers.parse_json_loose(raw)
+        if parsed is None:
+            raise JobError(f"The model did not return JSON: {raw[:160]}", "bad_response")
+        answer = answers.coerce_answer(parsed, st.options)
+        if not answer["indices"] and not answer["text"]:
+            raise JobError("The model returned an empty answer.", "bad_response")
+        st.answer = answer
+        st.chosen = list(answer["indices"])
+        self.cache[st.signature] = answer
+        label = answer["text"] or ", ".join(str(i) for i in answer["indices"])
+        conf = answer.get("confidence")
+        self.event(
+            f"Model picked “{label}”" + (f" ({round(conf * 100)}% confident)" if conf else "") + ".",
+            "info")
+
+    def _step_answer(self, st: QuestionState, poll: dict, now: float) -> bool:
+        l = self.limits
+        if not st.options:
+            # Free response: type the model's text, then submit.
+            if not st.answer.get("text"):
+                raise JobError("Free-response question but the model gave no text.", "no_answer")
+            filled = self.page.call("fillText", st.answer["text"], default={}) or {}
+            if filled.get("ok"):
+                st.phase = "submit"
+                st.last_action = now
+                self.event("Typed the answer into the response box.", "info")
+                return True
+            raise JobError(f"Could not type into the response box ({filled.get('reason')}).",
+                           "no_input")
+
+        if not st.chosen:
+            raise JobError("The model's answer did not match any option on the page.", "no_match")
+
+        selected = poll.get("selected") or []
+        pending = [i for i in st.chosen
+                   if i < len(selected) and not selected[i] and i < len(st.options)]
+        if not pending:
+            st.phase = "submit"
+            return False
+
+        if st.select_tries >= l.select_tries:
+            submit = poll.get("submit") or {}
+            if submit.get("enabled"):
+                st.phase = "submit"
+                return False
+            raise JobError("The option never registered as selected.", "select_failed")
+
+        if now - st.last_action < 0.4:
+            return False
+        st.select_tries += 1
+        st.last_action = now
+        result = self.page.call("clickOption", pending[0], default={}) or {}
+        if not result.get("ok"):
+            raise JobError(f"Could not click the option ({result.get('reason')}).", "click_failed")
+        self.event(f"Selected “{answers.clean_choice(st.options[pending[0]])[:70]}”.", "info")
+        return True
+
+    def _step_submit(self, st: QuestionState, poll: dict, now: float) -> bool:
+        l = self.limits
+        submit = poll.get("submit") or {}
+        if not submit:
+            feedback = poll.get("feedback")
+            if feedback:
+                st.phase = "wait"
+                st.submitted_at = st.submitted_at or now
+                return False
+            st.submit_waits += 1
+            if st.submit_waits > l.submit_waits:
+                raise JobError("The Submit button never appeared.", "submit_missing")
+            return False
+        if not submit.get("enabled"):
+            st.submit_waits += 1
+            if st.submit_waits > l.submit_waits:
+                raise JobError("The Submit button never became enabled.", "submit_disabled")
+            return False
+        if now - st.last_action < l.submit_delay:
+            return False
+
+        st.submit_waits = 0
+        st.last_action = now
+        result = self.page.call("click", "submit", default={}) or {}
+        if not result.get("ok"):
+            raise JobError(f"Could not press Submit ({result.get('reason')}).", "click_failed")
+        st.phase = "wait"
+        st.submitted_at = now
+        self.totals.submitted += 1
+        self.event(f"Pressed “{result.get('label', 'Submit')}”.", "ok")
+        return True
+
+    def _step_feedback(self, st: QuestionState, poll: dict, now: float) -> bool:
+        l = self.limits
+        feedback = poll.get("feedback")
+        if feedback and feedback.get("kind") == "correct":
+            self.totals.correct += 1
+            self.event("Edpuzzle marked it correct.", "ok")
+            st.phase = "advancing"
+        elif feedback and feedback.get("kind") == "incorrect":
+            self.totals.wrong += 1
+            self.event("Edpuzzle marked it wrong.", "warn")
+            if st.retries < l.retries_per_question:
+                retry = self.page.call("click", "retry", default={}) or {}
+                if retry.get("ok"):
+                    st.retries += 1
+                    st.declined = st.declined + list(st.chosen)
+                    remaining = [i for i in range(len(st.options)) if i not in st.declined]
+                    st.chosen = remaining[:1]
+                    st.phase = "answer"
+                    st.select_tries = 0
+                    st.submit_waits = 0
+                    st.answer = dict(st.answer)
+                    self.event("Retrying with a different option.", "info")
+                    return True
+            st.phase = "advancing"
+
+        advance = poll.get("advance") or {}
+        if advance.get("enabled") and st.phase in ("advancing", "wait"):
+            if now - st.last_action < 0.5:
+                return False
+            st.last_action = now
+            result = self.page.call("click", "advance", default={}) or {}
+            if not result.get("ok"):
+                raise JobError(f"Could not press Continue ({result.get('reason')}).", "click_failed")
+            self.totals.answered += 1
+            self.event(f"Moved on ({self.totals.answered} answered"
+                       + (f"/{self.total_questions}" if self.total_questions else "") + ").", "ok")
+            self.current = None
+            return True
+
+        if st.submitted_at and now - st.submitted_at > l.feedback_timeout:
+            if st.phase != "advancing":
+                # No verdict and no button: treat as submitted and move on.
+                st.phase = "advancing"
+            raise JobError(
+                "Submitted, but Edpuzzle showed no verdict and no Continue button.", "no_advance")
+        return False

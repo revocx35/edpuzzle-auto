@@ -1,0 +1,289 @@
+"""Marionette driver: navigate the kiosk Firefox and call the injected bridge.
+
+Firefox runs in this container with `marionette.enabled=true`; we talk to it on
+127.0.0.1:2828. The page-side brain is jsvendor/shared.js + scrape.js + bridge.js,
+injected after every navigation. Nothing here needs an extension or host
+permissions, and no key ever enters the page.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import time
+from typing import Any, Optional
+
+from marionette_driver.errors import (
+    InvalidSessionIdException,
+    MarionetteException,
+    NoSuchWindowException,
+)
+from marionette_driver.marionette import Marionette
+
+log = logging.getLogger("ea.driver")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+JS_DIR = os.path.join(HERE, "jsvendor")
+BRIDGE_FILES = ("shared.js", "scrape.js", "bridge.js")
+
+_JS_CACHE: dict[str, str] = {}
+
+VIDEO_STATE_JS = """
+var v = document.querySelector('video');
+if (!v) return null;
+return {t: Number(v.currentTime)||0, d: Number(v.duration)||0,
+        paused: !!v.paused, ended: !!v.ended};
+"""
+
+PLAY_JS = """
+var v = document.querySelector('video');
+if (!v) return {ok:false, reason:'no video'};
+if (!v.paused && !v.ended) return {ok:true, already:true};
+v.muted = true;
+try { var p = v.play(); if (p && p.catch) p.catch(function(){}); } catch (e) {}
+try { v.click(); } catch (e) {}
+return {ok:true, paused: !!v.paused, t: Number(v.currentTime)||0};
+"""
+
+
+def _read(name: str) -> str:
+    if name not in _JS_CACHE:
+        with open(os.path.join(JS_DIR, name), "r", encoding="utf-8") as fh:
+            _JS_CACHE[name] = fh.read()
+    return _JS_CACHE[name]
+
+
+class BrowserError(RuntimeError):
+    pass
+
+
+class Driver:
+    def __init__(self, port: int = 2828, host: str = "127.0.0.1", socket_timeout: int = 120):
+        self.host = host
+        self.port = port
+        self.socket_timeout = socket_timeout
+        self.client: Optional[Marionette] = None
+        self._frames_cache: list[int] = []
+
+    # ------------------------------------------------------------- connection
+    def connect(self, attempts: int = 30, delay: float = 1.0) -> None:
+        last: Optional[Exception] = None
+        for _ in range(attempts):
+            try:
+                client = Marionette(
+                    host=self.host,
+                    port=self.port,
+                    socket_timeout=self.socket_timeout,
+                    startup_timeout=60,
+                )
+                client.start_session()
+                self.client = client
+                log.info("marionette session started")
+                return
+            except Exception as exc:  # noqa: BLE001 - the port may not be open yet
+                last = exc
+                time.sleep(delay)
+        raise BrowserError(f"cannot reach Firefox marionette on {self.host}:{self.port}: {last}")
+
+    def close(self) -> None:
+        if not self.client:
+            return
+        try:
+            self.client.delete_session()
+        except Exception:  # noqa: BLE001
+            pass
+        self.client = None
+
+    def _ensure(self) -> Marionette:
+        if not self.client:
+            self.connect()
+        assert self.client is not None
+        return self.client
+
+    def _reconnect(self) -> Marionette:
+        self.close()
+        self.connect(attempts=20)
+        return self._ensure()
+
+    def _run(self, fn, *args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except (InvalidSessionIdException, NoSuchWindowException):
+            client = self._reconnect()
+            return getattr(client, fn.__name__)(*args, **kwargs)
+        except MarionetteException as exc:
+            raise BrowserError(str(exc)) from exc
+
+    # ------------------------------------------------------------------- pages
+    def navigate(self, url: str, timeout: int = 60) -> None:
+        client = self._ensure()
+        try:
+            client.navigate(url)
+        except MarionetteException as exc:
+            # A slow page load throws here; the page is often usable anyway.
+            if "timeout" not in str(exc).lower():
+                raise BrowserError(f"navigation failed: {exc}") from exc
+        self.wait_for_document(timeout=timeout)
+        self.ensure_bridge()
+
+    def wait_for_document(self, timeout: int = 60) -> None:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                state = self.js("return document.readyState", new_sandbox=False)
+                if state in ("interactive", "complete"):
+                    return
+            except BrowserError:
+                pass
+            time.sleep(0.5)
+
+    def url(self) -> str:
+        try:
+            return str(self.js("return String(location.href)", new_sandbox=False) or "")
+        except BrowserError:
+            try:
+                return str(self._ensure().get_url() or "")
+            except Exception:  # noqa: BLE001
+                return ""
+
+    def title(self) -> str:
+        try:
+            return str(self.js("return String(document.title)", new_sandbox=False) or "")
+        except BrowserError:
+            return ""
+
+    # --------------------------------------------------------------------- js
+    def js(self, script: str, *args: Any, new_sandbox: bool = False, timeout: int = 30) -> Any:
+        client = self._ensure()
+        return self._run(
+            client.execute_script,
+            script,
+            script_args=list(args),
+            new_sandbox=new_sandbox,
+            script_timeout=timeout * 1000,
+        )
+
+    def js_async(self, script: str, *args: Any, timeout: int = 60) -> Any:
+        client = self._ensure()
+        return self._run(
+            client.execute_async_script,
+            script,
+            script_args=list(args),
+            new_sandbox=False,
+            script_timeout=timeout * 1000,
+        )
+
+    # ----------------------------------------------------------------- bridge
+    def ensure_bridge(self) -> bool:
+        try:
+            if self.js("return !!(window.__EA__ && window.EPAI && window.__EA__.poll)", new_sandbox=False):
+                return True
+        except BrowserError:
+            pass
+        for name in BRIDGE_FILES:
+            self.js(_read(name), new_sandbox=False, timeout=60)
+        return bool(self.js("return !!(window.__EA__ && window.__EA__.poll)", new_sandbox=False))
+
+    def call(self, method: str, *args: Any, default: Any = None) -> Any:
+        """Call __EA__.<method>(...args). Re-injects the bridge if the page lost it."""
+        script = f"if (!window.__EA__ || !window.__EA__.{method}) return null; " \
+                 f"return window.__EA__.{method}.apply(null, arguments);"
+        try:
+            result = self.js(script, *args, new_sandbox=False)
+        except BrowserError:
+            result = None
+        if result is None:
+            if self.ensure_bridge():
+                try:
+                    result = self.js(script, *args, new_sandbox=False)
+                except BrowserError:
+                    result = default
+            else:
+                result = default
+        return result if result is not None else default
+
+    def poll(self, time_hint: Optional[float] = None) -> dict:
+        data = self.call("poll", time_hint if time_hint is not None else None, default={})
+        return data if isinstance(data, dict) else {}
+
+    def configure_quiz(self, quiz: dict) -> int:
+        return int(self.call("configure", quiz, default=0) or 0)
+
+    def login_wall(self) -> bool:
+        return bool(self.call("loginWall", default=False))
+
+    # ------------------------------------------------------------------ video
+    def _frame_indices(self) -> list[int]:
+        try:
+            count = int(self.js("return window.frames.length", new_sandbox=False) or 0)
+        except BrowserError:
+            return []
+        return list(range(min(count, 8)))
+
+    def video_state(self) -> Optional[dict]:
+        try:
+            state = self.js(VIDEO_STATE_JS, new_sandbox=False)
+        except BrowserError:
+            state = None
+        if isinstance(state, dict):
+            return state
+        for idx in self._frame_indices():
+            try:
+                self._ensure().switch_to_frame(idx)
+                state = self.js(VIDEO_STATE_JS, new_sandbox=False)
+            except Exception:  # noqa: BLE001
+                state = None
+            finally:
+                try:
+                    self._ensure().switch_to_default_content()
+                except Exception:  # noqa: BLE001
+                    pass
+            if isinstance(state, dict):
+                return state
+        return None
+
+    def play(self) -> dict:
+        """Start playback: top document first, then every iframe that has a video."""
+        result = self.call("play", default=None)
+        if isinstance(result, dict) and result.get("ok"):
+            return result
+        for idx in self._frame_indices():
+            try:
+                self._ensure().switch_to_frame(idx)
+                played = self.js(PLAY_JS, new_sandbox=False)
+            except Exception:  # noqa: BLE001
+                played = None
+            finally:
+                try:
+                    self._ensure().switch_to_default_content()
+                except Exception:  # noqa: BLE001
+                    pass
+            if isinstance(played, dict) and played.get("ok"):
+                played["frame"] = idx
+                return played
+        return result if isinstance(result, dict) else {"ok": False, "reason": "no playable video"}
+
+    # -------------------------------------------------------------- artefacts
+    def screenshot(self, path: str) -> bool:
+        try:
+            client = self._ensure()
+            data = client.screenshot(format="base64", full=False)
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(base64.b64decode(data))
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.warning("screenshot failed: %s", exc)
+            return False
+
+    def debug_dump(self) -> str:
+        try:
+            return json.dumps({
+                "url": self.url(),
+                "title": self.title(),
+                "frames": self._frame_indices(),
+                "video": self.video_state(),
+            })
+        except Exception as exc:  # noqa: BLE001
+            return f'{{"error": "{exc}"}}'

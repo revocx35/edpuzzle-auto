@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edpuzzle Auto — Settings</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark">EA</div>
+    <div>
+      <h1>Edpuzzle Auto</h1>
+      <small>settings</small>
+    </div>
+  </div>
+  <nav class="tabs">
+    <a href="/">Jobs</a>
+    <a href="/settings" class="active">Settings</a>
+  </nav>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>Model</h2>
+    <p class="hint" style="margin-bottom:14px">
+      Any OpenAI-compatible <code>/chat/completions</code> endpoint or the Anthropic Messages API.
+      The key is stored in this container's SQLite database, used only for these requests,
+      and never written into the page.
+    </p>
+    <form id="settings" autocomplete="off">
+      <div class="split">
+        <label class="field">
+          <span>Provider</span>
+          <select id="provider">
+            <option value="openai">OpenAI-compatible</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <input id="model" type="text" placeholder="gpt-4o-mini">
+        </label>
+      </div>
+      <label class="field" style="margin-top:12px">
+        <span>Base URL</span>
+        <input id="baseUrl" type="text" placeholder="https://api.openai.com/v1" spellcheck="false">
+      </label>
+      <label class="field" style="margin-top:12px">
+        <span>API key</span>
+        <input id="apiKey" type="password" placeholder="sk-…" spellcheck="false">
+        <small class="hint" id="keyState">no key stored</small>
+      </label>
+      <div class="split" style="margin-top:12px">
+        <label class="field">
+          <span>Max tokens</span>
+          <input id="maxTokens" type="number" min="64" max="4000" step="16">
+        </label>
+        <label class="field">
+          <span>Give up after (minutes)</span>
+          <input id="maxMinutes" type="number" min="5" max="180" step="5">
+        </label>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="save" type="submit">Save</button>
+        <button id="test" type="button">Test connection</button>
+        <span class="hint" id="state"></span>
+      </div>
+      <p id="result" class="notice" hidden style="margin-top:14px"></p>
+    </form>
+  </section>
+
+  <section class="panel">
+    <h2>Agent access (MCP)</h2>
+    <p class="hint" style="margin-bottom:12px">
+      Point an AI agent at this server. It exposes <code>solve_edpuzzle</code>, <code>job_status</code>,
+      <code>list_jobs</code>, <code>cancel_job</code> and <code>app_status</code>.
+      Every request needs the bearer token below.
+    </p>
+    <div class="split">
+      <div>
+        <label class="field">
+          <span>MCP endpoint (streamable HTTP)</span>
+          <input id="mcpUrl" type="text" readonly>
+        </label>
+        <label class="field" style="margin-top:12px">
+          <span>Bearer token</span>
+          <input id="token" type="password" readonly>
+        </label>
+        <div class="row" style="margin-top:10px">
+          <button class="small" id="showToken" type="button">Show</button>
+          <button class="small" id="copyToken" type="button">Copy</button>
+        </div>
+      </div>
+      <div>
+        <span class="hint">Claude Code / Hermes MCP config:</span>
+        <pre class="snippet" id="snippet"></pre>
+      </div>
+    </div>
+    <p class="hint" style="margin-top:12px">
+      REST fallback (same token): <code>POST /agent/solve {"{"}"url": "…"{"}"}</code> and
+      <code>GET /agent/jobs/&lt;id&gt;</code>.
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>Browser</h2>
+    <p class="hint">
+      One persistent Firefox profile lives in the container volume. Sign in to Edpuzzle with Google
+      once through the live view on the Jobs page and the session is reused for every run.
+    </p>
+    <div class="row" style="margin-top:12px">
+      <button class="small" id="openLogin" type="button">Open Edpuzzle login</button>
+      <button class="small" id="openAssignments" type="button">Open edpuzzle.com</button>
+      <span class="hint" id="browserState"></span>
+    </div>
+  </section>
+
+  <footer class="foot" id="about">Edpuzzle Auto</footer>
+</main>
+<script src="/static/settings.js"></script>
+</body>
+</html>

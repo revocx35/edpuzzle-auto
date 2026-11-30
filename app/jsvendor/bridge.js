@@ -1,0 +1,206 @@
+/*
+ * bridge.js — the page-side API that the Python driver calls over Marionette.
+ *
+ * Runs in the Edpuzzle page's content sandbox, after jsvendor/shared.js and
+ * jsvendor/scrape.js (vendored from edpuzzle_ai). All DOM knowledge lives in
+ * those modules; this file only exposes them as a small, JSON-serialisable
+ * command surface, so the Python side never needs a selector.
+ */
+(function (root) {
+  "use strict";
+  var EPAI = root.EPAI;
+  if (!EPAI || !EPAI.scrape) return;
+  var S = (root.__EA__ = root.__EA__ || { v: 1 });
+
+  S.draft = null;
+  S.quiz = { questions: [] };
+  S.settings = null;
+
+  function optionTexts(d) {
+    return (d && d.options ? d.options : []).map(function (o) { return o.text; });
+  }
+
+  function brief(d) {
+    if (!d) return null;
+    return { text: d.text, options: optionTexts(d), signature: d.signature || "" };
+  }
+
+  function videoEl() {
+    try {
+      return root.document.querySelector("video");
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function videoState() {
+    var v = videoEl();
+    if (!v) return null;
+    return {
+      t: Number(v.currentTime) || 0,
+      d: Number(v.duration) || 0,
+      paused: !!v.paused,
+      ended: !!v.ended,
+      rate: Number(v.playbackRate) || 1
+    };
+  }
+
+  /** Pick the current question: API list at the playhead first, DOM second. */
+  function pick(timeHint) {
+    var questions = (S.quiz && S.quiz.questions) || [];
+    var t = Number(timeHint);
+    if (questions.length && isFinite(t)) {
+      var near = questions.filter(function (q) {
+        return q.time != null && Math.abs(q.time - t) <= 8;
+      });
+      for (var i = 0; i < near.length; i += 1) {
+        var q = near[i];
+        var texts = q.options || [];
+        var found = null;
+        if (texts.length >= 2) {
+          try {
+            found = EPAI.scrape.detectForText(q.text, texts);
+          } catch (e) {
+            found = null;
+          }
+        }
+        if (!found && texts.length === 0) {
+          found = { text: q.text, options: [], el: null, signature: "api:" + (q.id || "") };
+        }
+        if (found) {
+          found.text = found.text || q.text;
+          found.signature = "api:" + (q.id || EPAI.key(q.text));
+          return found;
+        }
+      }
+    }
+    try {
+      return EPAI.scrape.detect();
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** One poll: everything the driver needs, in a single round trip. */
+  S.poll = function (timeHint) {
+    var d = pick(timeHint);
+    S.draft = d;
+    var selected = [];
+    if (d && d.options) {
+      selected = d.options.map(function (o) {
+        return o.el ? EPAI.scrape.isSelected(o.el) : false;
+      });
+    }
+    var submit = null;
+    var advance = null;
+    if (d && d.el) {
+      var s = EPAI.scrape.findAction(d.el, "submit", { enabledOnly: false });
+      if (s) submit = { label: s.label, enabled: !!s.enabled };
+      var a = EPAI.scrape.findAction(d.el, "advance", { depth: 8, enabledOnly: false });
+      if (a) advance = { label: a.label, enabled: !!a.enabled };
+    }
+    var fb = null;
+    try {
+      var f = EPAI.scrape.findFeedback();
+      if (f) fb = { kind: f.kind, text: f.text };
+    } catch (e) {
+      fb = null;
+    }
+    var fin = null;
+    try {
+      fin = EPAI.scrape.findDocumentAction("finish");
+    } catch (e) {
+      fin = null;
+    }
+    return {
+      url: String(root.location && root.location.href || ""),
+      title: String(root.document.title || ""),
+      question: brief(d),
+      selected: selected,
+      submit: submit,
+      advance: advance,
+      feedback: fb,
+      finish: fin ? { label: fin.label } : null,
+      video: videoState(),
+      body: String((root.document.body && root.document.body.innerText) || "").slice(0, 300)
+    };
+  };
+
+  S.configure = function (quiz) {
+    if (quiz && Array.isArray(quiz.questions)) S.quiz = quiz;
+    return S.quiz.questions.length;
+  };
+
+  S.clickOption = function (index) {
+    var d = S.draft;
+    if (!d || !d.options || !d.options[index]) return { ok: false, reason: "no option" };
+    var el = d.options[index].el;
+    if (!el || !el.isConnected) return { ok: false, reason: "option not on the page" };
+    return { ok: EPAI.scrape.clickElement(el) };
+  };
+
+  S.click = function (what) {
+    var d = S.draft;
+    var scope = d && d.el ? d.el : null;
+    var found = null;
+    if (what === "submit") {
+      found = scope ? EPAI.scrape.findAction(scope, "submit", { enabledOnly: false }) : null;
+    } else if (what === "advance") {
+      found = scope ? EPAI.scrape.findAction(scope, "advance", { depth: 8, enabledOnly: false }) : null;
+    } else if (what === "finish") {
+      found = EPAI.scrape.findDocumentAction("finish");
+    } else if (what === "retry") {
+      found = scope ? EPAI.scrape.findAction(scope, "retry", { depth: 8, enabledOnly: false }) : null;
+    }
+    if (!found) return { ok: false, reason: "not found" };
+    if (!found.enabled) return { ok: false, reason: "disabled", label: found.label };
+    var clicked = EPAI.scrape.clickElement(found.el);
+    return { ok: clicked, label: found.label };
+  };
+
+  S.fillText = function (text) {
+    var d = S.draft;
+    var scope = d && d.el ? d.el : root.document.body;
+    var input = EPAI.scrape.findTextInput(scope);
+    if (!input) return { ok: false, reason: "no input" };
+    var current = EPAI.scrape.readTextValue(input);
+    if (current && current.trim()) return { ok: true, already: true };
+    return { ok: EPAI.scrape.setTextValue(input, String(text || "")) };
+  };
+
+  /** Start or resume playback from a real click/gesture context. */
+  S.play = function () {
+    var v = videoEl();
+    if (!v) return { ok: false, reason: "no video in this document" };
+    if (!v.paused && !v.ended) return { ok: true, already: true };
+    v.muted = true;
+    var played = false;
+    try {
+      var p = v.play();
+      if (p && typeof p.catch === "function") p.catch(function () {});
+      played = true;
+    } catch (e) {
+      played = false;
+    }
+    try {
+      v.click();
+    } catch (e) { /* ignore */ }
+    return { ok: played, paused: !!v.paused, t: Number(v.currentTime) || 0 };
+  };
+
+  S.hasVideo = function () {
+    return !!videoEl();
+  };
+
+  S.loginWall = function () {
+    var href = String(root.location.href || "");
+    if (/\/(login|signin|sign-in|auth)(\/|\?|$)/i.test(href)) return true;
+    if (/accounts\.google\.com/.test(href)) return true;
+    var text = String((root.document.body && root.document.body.innerText) || "");
+    return /sign in with google|log in to edpuzzle|continue with google/i.test(text.slice(0, 3000));
+  };
+
+  S.ready = function () {
+    return !!(root.document && root.document.body);
+  };
+})(typeof globalThis !== "undefined" ? globalThis : window);
