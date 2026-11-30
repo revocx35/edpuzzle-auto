@@ -123,7 +123,9 @@ class Runner:
             )
 
             shot = os.path.join(SHOT_DIR, f"{job_id}.png")
-            result = solver.run(job["url"], fetch_quiz=quiz_mod.fetch)
+            # The rehearsal page has no Edpuzzle API behind it.
+            fetch = None if job.get("source") == "selftest" else quiz_mod.fetch
+            result = solver.run(job["url"], fetch_quiz=fetch)
             driver.screenshot(shot)
             self.store.update_job(
                 job_id,

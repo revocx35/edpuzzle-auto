@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 
 ASSIGNMENT_PATH = re.compile(r"^/assignments/[A-Za-z0-9_-]{4,}(/|$)")
 ALLOWED_HOSTS = ("edpuzzle.com",)
+# The rehearsal page is served by this app on loopback and used only by /api/selftest.
+SELFTEST_PATH = "/fixture"
 
 
 class BadUrl(ValueError):
@@ -27,6 +29,8 @@ def check(url: str) -> str:
     parsed = urlparse(raw)
     if parsed.scheme not in ("http", "https"):
         raise BadUrl("Only http(s) links are supported.")
+    if parsed.hostname in ("127.0.0.1", "localhost") and parsed.path == SELFTEST_PATH:
+        return parsed.geturl()
     if not is_allowed_host(parsed.hostname or ""):
         raise BadUrl("That is not an Edpuzzle link — the host must be edpuzzle.com.")
     if not ASSIGNMENT_PATH.match(parsed.path or ""):

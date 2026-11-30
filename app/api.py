@@ -5,12 +5,13 @@ import os
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from . import llm as llm_mod
 from . import urls
 from .context import CTX, job_summary, require
+from .fixture import FIXTURE_HTML
 
 router = APIRouter()
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -208,6 +209,25 @@ def browser_open(body: OpenIn):
             }
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"could not drive Firefox: {exc}") from exc
+
+
+SELFTEST_URL = "http://127.0.0.1:8080/fixture"
+
+
+@router.get("/fixture", response_class=HTMLResponse)
+def fixture():
+    """The rehearsal page a self-test job drives."""
+    return HTMLResponse(FIXTURE_HTML)
+
+
+@router.post("/api/selftest")
+def selftest():
+    """Run the whole loop against the rehearsal page instead of a real assignment."""
+    ctx = require()
+    if ctx.runner.busy:
+        raise HTTPException(status_code=409, detail="a job is already running")
+    job = ctx.runner.enqueue(SELFTEST_URL, label="rehearsal", source="selftest")
+    return {"ok": True, "job": job, "url": SELFTEST_URL}
 
 
 @router.post("/api/debug/snapshot")

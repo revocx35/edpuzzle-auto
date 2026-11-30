@@ -242,6 +242,17 @@ document.addEventListener("click", (ev) => {
   if (ev.target && ev.target.id === "showLive") startLiveView();
 });
 $("hideLive").addEventListener("click", stopLiveView);
+$("selftest").addEventListener("click", async () => {
+  liveStatus("Starting a rehearsal run against the built-in page…");
+  try {
+    const res = await api("/api/selftest", { method: "POST" });
+    liveStatus(`Rehearsal job ${res.job.id.slice(0, 8)} queued — it answers two questions and presses Finish.`, "ok");
+    refresh();
+  } catch (err) {
+    liveStatus(`Self-test could not start: ${err.message}`, "err");
+  }
+});
+
 $("snapshot").addEventListener("click", async () => {
   liveStatus("Saving a snapshot of the page…");
   try {
