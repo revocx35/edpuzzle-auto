@@ -54,8 +54,8 @@ FIXTURE_HTML = """<!doctype html>
     <p class="meta" id="clock">0:00</p>
   </section>
 
-  <section class="stage hidden" id="card">
-    <div class="prompt" id="prompt"></div>
+  <section class="stage question-card hidden" id="card">
+    <div class="prompt" id="prompt" data-test-id="question-prompt"></div>
     <div id="choices"></div>
     <div id="editor"></div>
     <button id="submit" disabled>Submit</button>
