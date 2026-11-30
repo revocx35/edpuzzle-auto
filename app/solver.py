@@ -95,6 +95,7 @@ class Solver:
         self._missing_card_logged = False
         self._missing_card_at = 0.0
         self._play_warned = False
+        self._saw_end = False
         self._dumped = False
 
     # ------------------------------------------------------------------ events
@@ -178,19 +179,18 @@ class Solver:
             else:
                 self.current = None
                 finished = poll.get("finish")
-                if finished and not finish_clicked_at:
-                    if self._can_finish(video):
-                        result = self._click_action("finish")
-                        finish_clicked_at = time.time()
-                        finish_label = str(result.get("label") or "Finish")
-                        if result.get("ok"):
-                            self.event(f"Pressed “{finish_label}” — waiting for the results screen.",
-                                       "ok")
-                            self.totals.submitted += 1
-                        else:
-                            self.event(
-                                f"Could not press “{finish_label}” ({result.get('reason', 'unknown')}).",
-                                "warn")
+                if finished and not finish_clicked_at and self._can_finish(video):
+                    result = self._click_action("finish")
+                    finish_clicked_at = time.time()
+                    finish_label = str(result.get("label") or "Finish")
+                    if result.get("ok"):
+                        self.event(f"Pressed “{finish_label}” — waiting for the results screen.",
+                                   "ok")
+                        self.totals.submitted += 1
+                    else:
+                        self.event(
+                            f"Could not press “{finish_label}” ({result.get('reason', 'unknown')}).",
+                            "warn")
                 elif finish_clicked_at:
                     if not finished:
                         # The Finish button is gone: Edpuzzle moved on to the results screen.
@@ -199,14 +199,20 @@ class Solver:
                         raise JobError(
                             "Pressed Finish but the button is still on the page — "
                             "check the live view and submit it by hand.", "finish_stuck")
-                elif video and video.get("ended"):
-                    if now - last_progress > l.finish_grace:
+                elif self._video_done(video):
+                    # Playing an ended video restarts it from zero, which is how
+                    # the run used to rewatch the assignment forever.
+                    self._saw_end = True
+                    if now - last_progress > min(l.finish_grace, 15.0):
                         return self._success("videoended", "")
 
-                if video and video.get("paused") and not video.get("ended"):
+                if video and video.get("paused") and not self._video_done(video):
                     if time.time() - last_play > 15:
                         self._start_playback()
                         last_play = time.time()
+                elif video is None and self._saw_end:
+                    # Edpuzzle put us back on the overview: the film is over.
+                    return self._success("videoended", "")
                 elif video is None and time.time() - last_play > 15:
                     # Still on the overview (or a dead player): try to open it again.
                     self._ensure_player(timeout=8)
@@ -237,6 +243,12 @@ class Solver:
         return False
 
     def _start_playback(self) -> None:
+        video = self.page.video_state()
+        if self._video_done(video):
+            if not self._play_warned:
+                self._play_warned = True
+                self.event("The video is at its end — not restarting it.", "info")
+            return
         result = self.page.play()
         if isinstance(result, dict) and result.get("ok"):
             if result.get("already"):
@@ -257,14 +269,25 @@ class Solver:
                 self._play_warned = True
                 self.event(f"Could not start playback yet ({reason}).", "warn")
 
+    @staticmethod
+    def _video_done(video: Any) -> bool:
+        """True when the player has reached its end (Edpuzzle stops a hair short)."""
+        if not isinstance(video, dict):
+            return False
+        if video.get("ended"):
+            return True
+        t = video.get("t")
+        d = video.get("duration") or video.get("d")
+        return bool(t and d and d > 0 and t >= d - 1.5)
+
     def _can_finish(self, video: Any) -> bool:
         if self.total_questions:
-            if self.totals.answered < self.total_questions and not (video and video.get("ended")):
+            if self.totals.answered < self.total_questions and not self._video_done(video):
                 return False
             return True
         # No question list (page hook blocked): require at least one answered
         # question or the end of the video before pressing Finish.
-        return self.totals.answered > 0 or bool(video and video.get("ended"))
+        return self.totals.answered > 0 or self._video_done(video)
 
     def _stuck_hint(self, poll: dict) -> str:
         if poll.get("question"):

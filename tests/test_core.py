@@ -325,6 +325,18 @@ def test_solver_prefers_native_clicks():
     assert ("advance",) in page.native_clicks
 
 
+def test_solver_finishes_a_video_it_has_already_watched():
+    """A finished assignment must end, not restart the film and rewatch it."""
+    page = FakePage()
+    page.phase = "done"
+    page.video = {"t": 599.4, "d": 600.0, "paused": True, "ended": False}
+    solver = Solver(page=page, llm=FakeLLM(),
+                    limits=Limits(tick=0.01, finish_grace=0.2, submit_delay=0))
+    result = solver.run("https://edpuzzle.com/assignments/x/watch")
+    assert result["state"] == "succeeded"
+    assert page.plays == 0, "an ended video must never be played again"
+
+
 def test_solver_skips_a_question_that_was_already_answered():
     """A replayed question is read-only: no model call, just Continue."""
     page = FakePage()
