@@ -157,6 +157,15 @@ class FakePage:
             "body": "",
         }
 
+    def native_click_option(self, index):
+        return False
+
+    def native_click(self, what):
+        return False
+
+    def dump_card(self):
+        return {"page": "fake"}
+
     def call(self, method, *args, default=None):
         if method == "clickOption":
             self.selected[args[0]] = True
@@ -280,3 +289,35 @@ def test_solver_opens_the_player_from_the_overview():
     result = run_solver(page, FakeLLM())
     assert page.entered == 1, "Resume was clicked exactly once"
     assert result["state"] == "succeeded"
+
+
+class NativePage(FakePage):
+    """A browser where the trusted WebDriver click is the one that works."""
+
+    def __init__(self):
+        super().__init__()
+        self.native_clicks = []
+
+    def native_click_option(self, index):
+        self.native_clicks.append(("option", index))
+        self.selected[index] = True
+        return True
+
+    def native_click(self, what):
+        self.native_clicks.append((what,))
+        # drive the fake's own state machine, bypassing this class's override
+        return bool(FakePage.call(self, "click", what, default={}).get("ok"))
+
+    def call(self, method, *args, default=None):
+        if method in ("clickOption", "click"):
+            return {"ok": False, "reason": "synthetic disabled in this fake"}
+        return super().call(method, *args, default=default)
+
+
+def test_solver_prefers_native_clicks():
+    page = NativePage()
+    result = run_solver(page, FakeLLM())
+    assert result["state"] == "succeeded"
+    assert ("option", 0) in page.native_clicks
+    assert ("submit",) in page.native_clicks
+    assert ("advance",) in page.native_clicks

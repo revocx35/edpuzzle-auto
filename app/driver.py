@@ -230,6 +230,34 @@ class Driver:
         data = self.call("poll", time_hint if time_hint is not None else None, default={})
         return data if isinstance(data, dict) else {}
 
+    # -------------------------------------------------- native (trusted) clicks
+    def _native_click(self, selector: str) -> bool:
+        from marionette_driver import By
+
+        try:
+            element = self._ensure().find_element(By.CSS_SELECTOR, selector)
+            element.click()
+            return True
+        except Exception as exc:  # noqa: BLE001
+            log.info("native click failed for %s: %s", selector, exc)
+            return False
+
+    def native_click_option(self, index: int) -> bool:
+        """Real WebDriver click on option `index` (mark it in-page first)."""
+        if not self.call("markOptions", default=0):
+            return False
+        return self._native_click(f'[data-ea-opt="{index}"]')
+
+    def native_click(self, what: str) -> bool:
+        marked = self.call("markAction", what, default=False)
+        if not marked:
+            return False
+        return self._native_click(f'[data-ea-act="{what}"]')
+
+    def dump_card(self) -> dict:
+        result = self.call("dumpCard", default={})
+        return result if isinstance(result, dict) else {}
+
     def has_video(self) -> bool:
         return self.video_state() is not None
 

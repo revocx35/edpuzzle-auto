@@ -11,6 +11,7 @@ edpuzzle_ai detection code. This module owns only pacing, retries and limits.
 """
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
@@ -172,7 +173,7 @@ class Solver:
                 finished = poll.get("finish")
                 if finished and not finish_clicked_at:
                     if self._can_finish(video):
-                        result = self.page.call("click", "finish", default={}) or {}
+                        result = self._click_action("finish")
                         finish_clicked_at = time.time()
                         finish_label = str(result.get("label") or "Finish")
                         if result.get("ok"):
@@ -294,6 +295,25 @@ class Solver:
             return self._step_feedback(st, poll, now)
         return False
 
+    def _click_option(self, index: int) -> bool:
+        """Native WebDriver click first (trusted), synthetic DOM click second."""
+        try:
+            if self.page.native_click_option(index):
+                return True
+        except Exception:  # noqa: BLE001 - fall through to the DOM click
+            pass
+        result = self.page.call("clickOption", index, default={}) or {}
+        return bool(result.get("ok"))
+
+    def _click_action(self, action: str) -> dict:
+        try:
+            if self.page.native_click(action):
+                return {"ok": True, "label": action, "native": True}
+        except Exception:  # noqa: BLE001
+            pass
+        result = self.page.call("click", action, default={}) or {}
+        return result if isinstance(result, dict) else {"ok": False}
+
     def _ensure_answer(self, st: QuestionState) -> None:
         if st.answer:
             return
@@ -358,15 +378,20 @@ class Solver:
             if submit.get("enabled"):
                 st.phase = "submit"
                 return False
-            raise JobError("The option never registered as selected.", "select_failed")
+            detail = ""
+            try:
+                detail = json.dumps(self.page.dump_card())[:900]
+            except Exception:  # noqa: BLE001
+                detail = ""
+            raise JobError("The option never registered as selected." + (" " + detail if detail else ""),
+                           "select_failed")
 
         if now - st.last_action < 0.4:
             return False
         st.select_tries += 1
         st.last_action = now
-        result = self.page.call("clickOption", pending[0], default={}) or {}
-        if not result.get("ok"):
-            raise JobError(f"Could not click the option ({result.get('reason')}).", "click_failed")
+        if not self._click_option(pending[0]):
+            raise JobError("Could not click the option.", "click_failed")
         self.event(f"Selected “{answers.clean_choice(st.options[pending[0]])[:70]}”.", "info")
         return True
 
@@ -393,7 +418,7 @@ class Solver:
 
         st.submit_waits = 0
         st.last_action = now
-        result = self.page.call("click", "submit", default={}) or {}
+        result = self._click_action("submit")
         if not result.get("ok"):
             raise JobError(f"Could not press Submit ({result.get('reason')}).", "click_failed")
         st.phase = "wait"
@@ -413,7 +438,7 @@ class Solver:
             self.totals.wrong += 1
             self.event("Edpuzzle marked it wrong.", "warn")
             if st.retries < l.retries_per_question:
-                retry = self.page.call("click", "retry", default={}) or {}
+                retry = self._click_action("retry")
                 if retry.get("ok"):
                     st.retries += 1
                     st.declined = st.declined + list(st.chosen)
@@ -432,7 +457,7 @@ class Solver:
             if now - st.last_action < 0.5:
                 return False
             st.last_action = now
-            result = self.page.call("click", "advance", default={}) or {}
+            result = self._click_action("advance")
             if not result.get("ok"):
                 raise JobError(f"Could not press Continue ({result.get('reason')}).", "click_failed")
             self.totals.answered += 1

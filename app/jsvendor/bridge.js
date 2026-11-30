@@ -204,6 +204,78 @@
     return !!videoEl();
   };
 
+  /* ---- element marking, so the driver can issue real WebDriver clicks ---- */
+
+  S.markOptions = function () {
+    var d = S.draft;
+    if (!d || !d.options) return 0;
+    var n = 0;
+    d.options.forEach(function (o, i) {
+      if (!o.el || !o.el.isConnected) return;
+      try {
+        o.el.setAttribute("data-ea-opt", String(i));
+        n += 1;
+      } catch (e) { /* ignore */ }
+    });
+    return n;
+  };
+
+  S.markAction = function (what) {
+    var d = S.draft;
+    var scope = d && d.el ? d.el : root.document.body;
+    var found = null;
+    if (what === "submit") found = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
+    else if (what === "advance") found = EPAI.scrape.findAction(scope, "advance", { depth: 8, enabledOnly: false });
+    else if (what === "retry") found = EPAI.scrape.findAction(scope, "retry", { depth: 8, enabledOnly: false });
+    else if (what === "finish") found = EPAI.scrape.findDocumentAction("finish");
+    if (!found || !found.el) return false;
+    try {
+      found.el.setAttribute("data-ea-act", what);
+      return !!(found.enabled === undefined ? true : found.enabled);
+    } catch (e) {
+      return false;
+    }
+  };
+
+  /** Compact snapshot of the card, logged when the option click does not take. */
+  S.dumpCard = function () {
+    var d = S.draft;
+    var out = { question: d ? String(d.text).slice(0, 100) : null, options: [], buttons: [] };
+    if (d && d.options) {
+      out.options = d.options.map(function (o) {
+        if (!o.el) return { text: String(o.text).slice(0, 40), el: false };
+        return {
+          text: String(o.text).slice(0, 40),
+          connected: o.el.isConnected,
+          tag: o.el.tagName,
+          cls: String(o.el.className || "").slice(0, 40),
+          ariaChecked: o.el.getAttribute("aria-checked"),
+          ariaPressed: o.el.getAttribute("aria-pressed"),
+          input: (function () {
+            var i = o.el.querySelector && o.el.querySelector("input");
+            return i ? { type: i.type, checked: i.checked } : null;
+          })(),
+          parent: o.el.parentElement ? {
+            tag: o.el.parentElement.tagName,
+            cls: String(o.el.parentElement.className || "").slice(0, 30),
+            role: o.el.parentElement.getAttribute("role")
+          } : null
+        };
+      });
+    }
+    var scope = d && d.el ? (d.el.parentElement || d.el) : root.document.body;
+    var btns = scope ? scope.querySelectorAll('button,[role="button"]') : [];
+    for (var i = 0; i < btns.length && i < 10; i += 1) {
+      if (btns[i].closest && btns[i].closest("#epai-root")) continue;
+      out.buttons.push({
+        text: String(btns[i].innerText || "").trim().slice(0, 24),
+        disabled: btns[i].disabled === true,
+        ariaDisabled: btns[i].getAttribute("aria-disabled")
+      });
+    }
+    return out;
+  };
+
   /** Open the player from the assignment overview ("Resume" / the video tile). */
   S.enterPlayer = function () {
     var doc = root.document;
