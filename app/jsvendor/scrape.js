@@ -493,16 +493,24 @@
     return false;
   }
 
-  /** Visible free-response input inside (or just above) the card. */
+  /**
+   * Free-response input inside (or above) the card. Edpuzzle uses a styled
+   * textarea, a contenteditable editor or a role=textbox depending on the
+   * question, and the box can sit below the fold, so layout is judged by size.
+   */
   function findTextInput(card) {
     if (!card) return null;
-    for (const scope of actionScopes(card)) {
-      for (const el of scope.querySelectorAll(TEXT_INPUT_SELECTOR)) {
+    const selector = TEXT_INPUT_SELECTOR + ',[contenteditable="true"],[role="textbox"],.ProseMirror';
+    for (const scope of actionScopes(card, 14)) {
+      for (const el of scope.querySelectorAll(selector)) {
         if (el.closest && el.closest("#epai-root")) continue;
         if (el.type === "hidden") continue;
-        if (!isVisible(el)) continue;
+        if (!hasSize(el)) continue;
         const r = el.getBoundingClientRect();
-        if (!r || r.height < 18) continue;
+        if (!r || r.height < 14) continue;
+        try {
+          el.scrollIntoView({ block: "center" });
+        } catch (err) { /* ignore */ }
         return el;
       }
     }
