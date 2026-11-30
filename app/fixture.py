@@ -50,7 +50,7 @@ FIXTURE_HTML = """<!doctype html>
   </section>
 
   <section class="stage hidden" id="player">
-    <video id="v" muted playsinline></video>
+    <div id="videohost"></div>
     <p class="meta" id="clock">0:00</p>
   </section>
 
@@ -97,16 +97,23 @@ FIXTURE_HTML = """<!doctype html>
 
   // A video element that reports itself as playing, so the solver's player
   // checks behave exactly as they do against a real embed.
-  var v = document.getElementById("v");
   var t = 0;
-  Object.defineProperty(v, "duration", { get: function () { return 600; } });
-  Object.defineProperty(v, "currentTime", { get: function () { return t; }, set: function (x) { t = x; } });
-  Object.defineProperty(v, "paused", { get: function () { return false; } });
-  Object.defineProperty(v, "ended", { get: function () { return false; } });
   setInterval(function () {
     t = Math.min(t + 1, 599);
     clock.textContent = Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
   }, 1000);
+
+  // Like the real assignment page: nothing to play until the player is opened.
+  function mountVideo() {
+    var v = document.createElement("video");
+    v.muted = true;
+    v.setAttribute("playsinline", "");
+    Object.defineProperty(v, "duration", { get: function () { return 600; } });
+    Object.defineProperty(v, "currentTime", { get: function () { return t; }, set: function (x) { t = x; } });
+    Object.defineProperty(v, "paused", { get: function () { return false; } });
+    Object.defineProperty(v, "ended", { get: function () { return false; } });
+    document.getElementById("videohost").appendChild(v);
+  }
 
   function render() {
     var q = QUESTIONS[index];
@@ -160,6 +167,7 @@ FIXTURE_HTML = """<!doctype html>
   document.getElementById("start").addEventListener("click", function () {
     document.getElementById("overview").classList.add("hidden");
     document.getElementById("player").classList.remove("hidden");
+    mountVideo();
     showCard(0);
   });
 
