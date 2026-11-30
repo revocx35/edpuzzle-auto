@@ -36,6 +36,8 @@ return {t: Number(v.currentTime)||0, d: Number(v.duration)||0,
         paused: !!v.paused, ended: !!v.ended};
 """
 
+HAS_BRIDGE_JS = "return typeof __EA__ !== 'undefined' && typeof __EA__.poll === 'function';"
+
 PLAY_JS = """
 var v = document.querySelector('video');
 if (!v) return {ok:false, reason:'no video'};
@@ -176,19 +178,24 @@ class Driver:
 
     # ----------------------------------------------------------------- bridge
     def ensure_bridge(self) -> bool:
-        try:
-            if self.js("return !!(window.__EA__ && window.EPAI && window.__EA__.poll)", new_sandbox=False):
-                return True
-        except BrowserError:
-            pass
+        # Marionette's content sandbox has its own global object, so the helpers
+        # live on `__EA__` / `EPAI`, not on the page's `window`.
+        if self._bridge_present():
+            return True
         for name in BRIDGE_FILES:
             self.js(_read(name), new_sandbox=False, timeout=60)
-        return bool(self.js("return !!(window.__EA__ && window.__EA__.poll)", new_sandbox=False))
+        return self._bridge_present()
+
+    def _bridge_present(self) -> bool:
+        try:
+            return bool(self.js(HAS_BRIDGE_JS, new_sandbox=False))
+        except BrowserError:
+            return False
 
     def call(self, method: str, *args: Any, default: Any = None) -> Any:
         """Call __EA__.<method>(...args). Re-injects the bridge if the page lost it."""
-        script = f"if (!window.__EA__ || !window.__EA__.{method}) return null; " \
-                 f"return window.__EA__.{method}.apply(null, arguments);"
+        script = (f"if (typeof __EA__ === 'undefined' || typeof __EA__.{method} !== 'function') "
+                  f"return null; return __EA__.{method}.apply(null, arguments);")
         try:
             result = self.js(script, *args, new_sandbox=False)
         except BrowserError:
