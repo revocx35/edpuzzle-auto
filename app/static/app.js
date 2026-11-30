@@ -188,33 +188,44 @@ $("cancelBtn").addEventListener("click", async () => {
 
 $("signin").addEventListener("click", async (ev) => {
   ev.preventDefault();
+  startLiveView();
+  liveStatus("Opening the Edpuzzle login in the container…");
   try {
     const res = await api("/api/browser/open", {
       method: "POST",
       body: JSON.stringify({ url: "https://edpuzzle.com/login" }),
     });
-    startLiveView();
-    $("curMessage").textContent = res.ok
-      ? "Opened the Edpuzzle login in the container — use the live view to sign in with Google."
-      : "Could not open the login page.";
+    liveStatus(res.ok
+      ? "Edpuzzle login is open — sign in with Google in the live view. The session is kept."
+      : "Could not open the login page.", res.ok ? "ok" : "err");
   } catch (err) {
-    $("formError").hidden = false;
-    $("formError").textContent = err.message;
+    liveStatus(`Could not open the login page: ${err.message}`, "err");
   }
 });
 
 /* --------------------------------------------------------------- live view */
+function liveStatus(text, kind) {
+  const el = $("liveStatus");
+  if (!el) return;
+  el.textContent = text;
+  el.className = "hint" + (kind ? " " + kind : "");
+}
+
 function startLiveView() {
-  if (state.live) return;
-  state.live = true;
   const wrap = $("liveWrap");
+  if (state.live && wrap.querySelector("iframe")) return;
+  state.live = true;
   const frame = document.createElement("iframe");
   frame.setAttribute("title", "Live Firefox");
   frame.setAttribute("allow", "clipboard-read; clipboard-write");
-  frame.src = "/vnc/vnc.html?autoconnect=true&resize=scale&reconnect=true&reconnect_delay=2000&path=vnc/websockify&quality=6&compression=1";
+  // path must be absolute: the viewer is served from /vnc/ and would otherwise
+  // resolve it relative to that directory.
+  frame.src = "/vnc/vnc.html?autoconnect=true&resize=scale&reconnect=true" +
+    "&reconnect_delay=1500&path=%2Fvnc%2Fwebsockify&quality=6&compression=1&show_dot=1";
   wrap.innerHTML = "";
   wrap.appendChild(frame);
-  $("liveEmpty").style.display = "none";
+  liveStatus("Connecting to the container's screen…");
+  frame.addEventListener("load", () => liveStatus("Live view connected. Click inside it to control Firefox."));
 }
 
 function stopLiveView() {
@@ -224,12 +235,17 @@ function stopLiveView() {
       <div><p style="margin:0 0 10px">Live view stopped.</p>
       <button id="showLive" class="small">Start live view</button></div></div>`;
   $("showLive").addEventListener("click", startLiveView);
+  liveStatus("Live view is off. Start it to watch or drive the container's Firefox.");
 }
 
 document.addEventListener("click", (ev) => {
   if (ev.target && ev.target.id === "showLive") startLiveView();
 });
 $("hideLive").addEventListener("click", stopLiveView);
+$("reloadLive").addEventListener("click", () => {
+  state.live = false;
+  startLiveView();
+});
 
 startPolling();
 refresh();

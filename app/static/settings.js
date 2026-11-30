@@ -110,7 +110,7 @@ async function openInBrowser(url) {
   try {
     const res = await api("/api/browser/open", { method: "POST", body: JSON.stringify({ url }) });
     $("browserState").textContent = res.ok
-      ? `Firefox is on ${res.url.replace(/^https?:\/\//, "")} — watch it on the Jobs page.`
+      ? `Firefox is on ${res.url.replace(/^https?:\/\//, "")} — open the live view on the Jobs page to use it.`
       : "Could not drive Firefox.";
   } catch (err) {
     $("browserState").textContent = err.message;

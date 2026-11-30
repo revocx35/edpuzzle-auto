@@ -73,7 +73,13 @@ def create_app() -> FastAPI:
         return await call_next(request)
 
     app.include_router(api.router)
+
+    # The noVNC viewer resolves its socket path differently per build, so accept
+    # every websocket under /vnc/ before the static mount sees it (Starlette's
+    # StaticFiles asserts on a websocket scope and returns nothing useful).
     app.add_api_websocket_route("/vnc/websockify", vnc.websocket_proxy)
+    app.add_api_websocket_route("/vnc/{path:path}", vnc.websocket_proxy)
+
     if os.path.isdir(vnc.NOVNC_DIR):
         app.mount("/vnc", StaticFiles(directory=vnc.NOVNC_DIR, html=True), name="novnc")
     else:
