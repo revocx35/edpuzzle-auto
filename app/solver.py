@@ -66,6 +66,7 @@ class QuestionState:
     retries: int = 0
     submitted_at: float = 0.0
     last_action: float = 0.0
+    explained: bool = False
 
 
 class Solver:
@@ -323,6 +324,19 @@ class Solver:
 
     # ---------------------------------------------------------------- question
     def _handle_question(self, question: dict, poll: dict, now: float) -> bool:
+        acted = self._handle_question_inner(question, poll, now)
+        st = self.current
+        if not acted and st is not None and not getattr(st, "explained", False) \
+                and now - st.last_action > 3:
+            st.explained = True
+            self.event(
+                "Waiting on this card: "
+                f"phase={st.phase}, verdict={poll.get('feedback')}, "
+                f"advance={poll.get('advance')}, answered={poll.get('already_answered')}.",
+                "info")
+        return acted
+
+    def _handle_question_inner(self, question: dict, poll: dict, now: float) -> bool:
         """Advance the state machine by at most one action. Returns True if it acted."""
         l = self.limits
         text = str(question.get("text") or "")

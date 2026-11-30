@@ -244,7 +244,9 @@ def debug_snapshot():
     try:
         with ctx.runner.driver_session() as driver:
             driver.ensure_bridge()
-            html = driver.dump_card_html("", limit=400000)
+            html = driver.js("return String(document.body ? document.body.outerHTML : '')",
+                             new_sandbox=False) or ""
+            html = str(html)[:400000]
             with open(html_path, "w", encoding="utf-8") as fh:
                 fh.write(html or "")
             driver.screenshot(png_path)
