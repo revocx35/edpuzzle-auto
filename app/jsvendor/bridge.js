@@ -251,6 +251,10 @@
 
   /** Start or resume playback from a real click/gesture context. */
   S.play = function () {
+    var v0 = videoEl();
+    // Never poke a play control while the media is running: .ytp-play-button
+    // is a toggle, so a stray click pauses the film and the job stalls.
+    if (v0 && !v0.paused && !v0.ended) return { ok: true, already: true };
     var selectors = ['[aria-label*="play" i]', 'button[title*="play" i]', '.ytp-large-play-button',
                      '.ytp-play-button', '[data-testid*="play" i]', '.vjs-big-play-button'];
     for (var i = 0; i < selectors.length; i += 1) {

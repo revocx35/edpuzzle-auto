@@ -94,6 +94,7 @@ class Solver:
         self.skipped: set[str] = set()
         self._missing_card_logged = False
         self._missing_card_at = 0.0
+        self._play_warned = False
         self._dumped = False
 
     # ------------------------------------------------------------------ events
@@ -238,11 +239,23 @@ class Solver:
     def _start_playback(self) -> None:
         result = self.page.play()
         if isinstance(result, dict) and result.get("ok"):
-            if not result.get("already"):
-                self.event("Started playback.", "info")
+            if result.get("already"):
+                return
+            # Confirm with the player instead of trusting the click.
+            for _ in range(6):
+                video = self.page.video_state()
+                if video and not video.get("paused"):
+                    self.event("Playing.", "info")
+                    return
+                time.sleep(0.5)
+            if not self._play_warned:
+                self._play_warned = True
+                self.event("Playback did not start — click play once in the live view.", "warn")
         else:
             reason = (result or {}).get("reason") if isinstance(result, dict) else "no video"
-            self.event(f"Could not start playback yet ({reason}); will retry.", "warn")
+            if not self._play_warned:
+                self._play_warned = True
+                self.event(f"Could not start playback yet ({reason}).", "warn")
 
     def _can_finish(self, video: Any) -> bool:
         if self.total_questions:
