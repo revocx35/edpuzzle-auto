@@ -674,9 +674,38 @@
     };
   }
 
+  /**
+   * A free-response question has no options to match on, so anchor the card by
+   * its prompt text plus the presence of an answer editor inside the container.
+   */
+  function detectByPrompt(questionText) {
+    if (!questionText) return null;
+    const keyText = EPAI.key(questionText);
+    const words = keyText.split(" ").filter(Boolean);
+    if (words.length < 3) return null;
+    const needle = words.slice(0, 8).join(" ");
+    const editor = 'textarea,[contenteditable="true"],[role="textbox"],.ProseMirror';
+    let best = null;
+    const roots = document.body.querySelectorAll("div,section,main,form,article");
+    for (const el of roots) {
+      if (el.closest && el.closest("#epai-root")) continue;
+      const raw = el.textContent || "";
+      if (raw.length < keyText.length || raw.length > 8000) continue;
+      if (EPAI.key(raw).indexOf(needle) < 0) continue;
+      if (!hasSize(el)) continue;
+      if (!el.querySelector(editor)) continue;
+      const r = el.getBoundingClientRect();
+      const area = r.width * r.height;
+      if (!best || area < best.area) best = { el: el, area: area };
+    }
+    if (!best) return null;
+    return { text: questionText, options: [], el: best.el, score: 40, signature: "text:" + keyText };
+  }
+
   EPAI.scrape = {
     detect: detect,
     detectForText: detectForText,
+    detectByPrompt: detectByPrompt,
     watch: watch,
     highlight: highlight,
     clearHighlight: clearHighlight,

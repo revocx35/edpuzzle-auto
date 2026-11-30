@@ -268,7 +268,9 @@ class Driver:
         try:
             html = self.js("""
             var d = __EA__.draft;
-            if (!d || !d.el) return "";
+            if (!d || !d.el) {
+              return String(document.body ? document.body.innerHTML : "").slice(0, 24000);
+            }
             var scope = d.el.parentElement || d.el;
             return String(scope.outerHTML || "").slice(0, 24000);
             """, new_sandbox=False)

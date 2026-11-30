@@ -65,7 +65,15 @@
           }
         }
         if (!found && texts.length === 0) {
-          found = { text: q.text, options: [], el: null, signature: "api:" + (q.id || "") };
+          // Open-ended question: no options to match, so anchor it by prompt.
+          try {
+            found = EPAI.scrape.detectByPrompt(q.text);
+          } catch (e) {
+            found = null;
+          }
+          if (!found) {
+            found = { text: q.text, options: [], el: null, signature: "api:" + (q.id || "") };
+          }
         }
         if (found) {
           found.text = found.text || q.text;
