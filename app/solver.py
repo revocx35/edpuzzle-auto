@@ -207,6 +207,24 @@ class Solver:
                     if now - last_progress > min(l.finish_grace, 15.0):
                         return self._success("videoended", "")
 
+                # A card that was just submitted stops looking like a question
+                # (its editor is disabled, its inputs are locked) but still has a
+                # Continue button: press it rather than idling on it.
+                advance = poll.get("advance") or {}
+                if poll.get("already_answered") and advance.get("enabled") \
+                        and now - last_progress > 1.0:
+                    result = self._click_action("advance")
+                    if result.get("ok"):
+                        self.totals.answered += 1
+                        self.event(f"Moved on ({self.totals.answered} answered"
+                                   + (f"/{self.total_questions}" if self.total_questions else "")
+                                   + ").", "ok")
+                        last_progress = time.time()
+                        self.current = None
+                    else:
+                        self.event(f"Could not press Continue ({result.get('reason')}).", "warn")
+                        last_progress = time.time()
+
                 if video and video.get("paused") and not self._video_done(video):
                     if time.time() - last_play > 15:
                         self._start_playback()
