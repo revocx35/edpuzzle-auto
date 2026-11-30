@@ -296,7 +296,15 @@ class Solver:
                     self.event("Question was already answered — continued past it.", "info")
                     self.current = None
                 elif first_time:
-                    self.event("Question already answered; waiting for a Continue button.", "warn")
+                    detail = {}
+                    try:
+                        detail = self.page.dump_card()
+                    except Exception:  # noqa: BLE001
+                        detail = {}
+                    self.event("Question already answered; waiting for a Continue button. "
+                               + json.dumps({"advance": poll.get("advance"),
+                                             "finish": poll.get("finish"),
+                                             "buttons": detail.get("buttons", [])})[:700], "warn")
                 self.current = None
                 return True
             if not self._dumped:
