@@ -78,6 +78,7 @@ class Solver:
         on_event: Callable[[str, str, dict], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
         limits: Limits | None = None,
+        debug_path: str | None = None,
     ):
         self.page = page
         self.llm = llm
@@ -89,6 +90,8 @@ class Solver:
         self.cache: dict[str, dict] = {}
         self.total_questions = 0
         self.video_title = ""
+        self.debug_path = debug_path
+        self._dumped = False
 
     # ------------------------------------------------------------------ events
     def event(self, message: str, level: str = "info", **data: Any) -> None:
@@ -281,6 +284,16 @@ class Solver:
 
         if not self.current or self.current.signature != signature:
             self.current = QuestionState(signature=signature, text=text, options=options)
+            if not self._dumped:
+                self._dumped = True
+                try:
+                    html = self.page.dump_card_html()
+                    if html and self.debug_path:
+                        with open(self.debug_path, "w", encoding="utf-8") as fh:
+                            fh.write(html)
+                        self.event(f"Card markup saved to {self.debug_path}.", "info")
+                except Exception:  # noqa: BLE001
+                    pass
             self.event(f"Question detected: “{answers.norm(text)[:90]}”.", "info")
             self.current.last_action = 0.0
             self._ensure_answer(self.current)

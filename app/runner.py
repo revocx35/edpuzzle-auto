@@ -119,6 +119,7 @@ class Runner:
                 on_event=on_event,
                 should_stop=should_stop,
                 limits=limits,
+                debug_path=os.path.join(SHOT_DIR, f"{job_id}-card.html"),
             )
 
             shot = os.path.join(SHOT_DIR, f"{job_id}.png")

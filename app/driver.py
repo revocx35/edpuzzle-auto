@@ -254,6 +254,18 @@ class Driver:
             return False
         return self._native_click(f'[data-ea-act="{what}"]')
 
+    def dump_card_html(self, limit: int = 24000) -> str:
+        try:
+            html = self.js("""
+            var d = __EA__.draft;
+            if (!d || !d.el) return "";
+            var scope = d.el.parentElement || d.el;
+            return String(scope.outerHTML || "").slice(0, 24000);
+            """, new_sandbox=False)
+            return str(html or "")[:limit]
+        except Exception:  # noqa: BLE001
+            return ""
+
     def dump_card(self) -> dict:
         result = self.call("dumpCard", default={})
         return result if isinstance(result, dict) else {}
