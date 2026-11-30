@@ -210,6 +210,36 @@ def browser_open(body: OpenIn):
         raise HTTPException(status_code=502, detail=f"could not drive Firefox: {exc}") from exc
 
 
+@router.post("/api/debug/snapshot")
+def debug_snapshot():
+    """Save the current page's HTML + a screenshot for troubleshooting."""
+    ctx = require()
+    if ctx.runner.busy:
+        raise HTTPException(status_code=409, detail="a job is running — snapshot it after it stops")
+    import time as _time
+
+    stamp = _time.strftime("%Y%m%d-%H%M%S")
+    html_path = os.path.join(SHOT_DIR, f"manual-{stamp}.html")
+    png_path = os.path.join(SHOT_DIR, f"manual-{stamp}.png")
+    try:
+        with ctx.runner.driver_session() as driver:
+            driver.ensure_bridge()
+            html = driver.dump_card_html("", limit=400000)
+            with open(html_path, "w", encoding="utf-8") as fh:
+                fh.write(html or "")
+            driver.screenshot(png_path)
+            return {
+                "ok": True,
+                "url": driver.url(),
+                "title": driver.title(),
+                "html_bytes": len(html or ""),
+                "html_file": os.path.basename(html_path),
+                "png_file": os.path.basename(png_path),
+            }
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"could not snapshot: {exc}") from exc
+
+
 @router.get("/api/browser/state")
 def browser_state():
     ctx = require()

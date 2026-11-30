@@ -407,6 +407,15 @@ class Solver:
             # Free response: type the model's text, then submit.
             if not st.answer.get("text"):
                 raise JobError("Free-response question but the model gave no text.", "no_answer")
+            # Edpuzzle mounts the answer box when the player pauses at the
+            # question; give the player a moment to actually stop first.
+            pause_deadline = time.time() + 20
+            while time.time() < pause_deadline:
+                now_poll = self.page.poll(None)
+                video = now_poll.get("video") or {}
+                if video.get("paused") or now_poll.get("already_answered"):
+                    break
+                time.sleep(0.5)
             filled = {}
             for _ in range(10):
                 filled = self.page.call("fillText", st.answer["text"], default={}) or {}

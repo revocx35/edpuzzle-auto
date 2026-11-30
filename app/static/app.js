@@ -242,6 +242,16 @@ document.addEventListener("click", (ev) => {
   if (ev.target && ev.target.id === "showLive") startLiveView();
 });
 $("hideLive").addEventListener("click", stopLiveView);
+$("snapshot").addEventListener("click", async () => {
+  liveStatus("Saving a snapshot of the page…");
+  try {
+    const res = await api("/api/debug/snapshot", { method: "POST" });
+    liveStatus(`Saved ${res.html_file} (${res.html_bytes} bytes) and ${res.png_file} on the server.`, "ok");
+  } catch (err) {
+    liveStatus(`Snapshot failed: ${err.message}`, "err");
+  }
+});
+
 $("reloadLive").addEventListener("click", () => {
   state.live = false;
   startLiveView();
