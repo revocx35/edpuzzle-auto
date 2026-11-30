@@ -308,10 +308,10 @@ class Solver:
             return self._step_feedback(st, poll, now)
         return False
 
-    def _click_option(self, index: int) -> bool:
+    def _click_option(self, index: int, attempt: int = 1) -> bool:
         """Native WebDriver click first (trusted), synthetic DOM click second."""
         try:
-            if self.page.native_click_option(index):
+            if self.page.native_click_option(index, attempt):
                 return True
         except Exception:  # noqa: BLE001 - fall through to the DOM click
             pass
@@ -403,7 +403,7 @@ class Solver:
             return False
         st.select_tries += 1
         st.last_action = now
-        if not self._click_option(pending[0]):
+        if not self._click_option(pending[0], st.select_tries):
             raise JobError("Could not click the option.", "click_failed")
         self.event(f"Selected “{answers.clean_choice(st.options[pending[0]])[:70]}”.", "info")
         return True

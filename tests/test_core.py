@@ -157,7 +157,7 @@ class FakePage:
             "body": "",
         }
 
-    def native_click_option(self, index):
+    def native_click_option(self, index, attempt=1):
         return False
 
     def native_click(self, what):
@@ -298,7 +298,7 @@ class NativePage(FakePage):
         super().__init__()
         self.native_clicks = []
 
-    def native_click_option(self, index):
+    def native_click_option(self, index, attempt=1):
         self.native_clicks.append(("option", index))
         self.selected[index] = True
         return True

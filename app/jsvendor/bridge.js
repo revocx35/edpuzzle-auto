@@ -212,8 +212,19 @@
     var n = 0;
     d.options.forEach(function (o, i) {
       if (!o.el || !o.el.isConnected) return;
+      // Edpuzzle's answer rows carry data-test-id="choice-<id>" and hold a
+      // styled radio. Climb to the row so every option is addressed the same
+      // way, and mark the radio itself: the row's own click does nothing.
+      var row = o.el;
+      if (o.el.closest) {
+        var found = o.el.closest('[data-test-id^="choice-"]');
+        if (found) row = found;
+      }
+      o.el = row;
+      var input = row.querySelector && row.querySelector('input[type="radio"],input[type="checkbox"]');
       try {
-        o.el.setAttribute("data-ea-opt", String(i));
+        row.setAttribute("data-ea-opt", String(i));
+        if (input) input.setAttribute("data-ea-input", String(i));
         n += 1;
       } catch (e) { /* ignore */ }
     });

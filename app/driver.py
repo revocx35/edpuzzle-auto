@@ -242,11 +242,21 @@ class Driver:
             log.info("native click failed for %s: %s", selector, exc)
             return False
 
-    def native_click_option(self, index: int) -> bool:
-        """Real WebDriver click on option `index` (mark it in-page first)."""
+    def native_click_option(self, index: int, attempt: int = 1) -> bool:
+        """Real WebDriver click on option `index`.
+
+        First attempt targets the radio/checkbox inside the row (Edpuzzle's row
+        itself ignores clicks), later attempts fall back to the row element.
+        """
         if not self.call("markOptions", default=0):
             return False
-        return self._native_click(f'[data-ea-opt="{index}"]')
+        selectors = [f'[data-ea-opt="{index}"]']
+        if attempt < 2:
+            selectors.insert(0, f'[data-ea-input="{index}"]')
+        for selector in selectors:
+            if self._native_click(selector):
+                return True
+        return False
 
     def native_click(self, what: str) -> bool:
         marked = self.call("markAction", what, default=False)
