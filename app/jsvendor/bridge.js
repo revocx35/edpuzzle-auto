@@ -188,6 +188,12 @@
   };
 
   S.fillText = function (text) {
+    // The card renders a moment after the player pauses: re-pick if the draft
+    // has no element yet, so the editor can be found once it exists.
+    if (!S.draft || !S.draft.el) {
+      var fresh = pick(null);
+      if (fresh) S.draft = fresh;
+    }
     var d = S.draft;
     var scope = d && d.el ? d.el : root.document.body;
     var input = EPAI.scrape.findTextInput(scope);

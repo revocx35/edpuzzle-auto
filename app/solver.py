@@ -407,7 +407,15 @@ class Solver:
             # Free response: type the model's text, then submit.
             if not st.answer.get("text"):
                 raise JobError("Free-response question but the model gave no text.", "no_answer")
-            filled = self.page.call("fillText", st.answer["text"], default={}) or {}
+            filled = {}
+            for _ in range(10):
+                filled = self.page.call("fillText", st.answer["text"], default={}) or {}
+                if filled.get("ok"):
+                    break
+                # The card (and its editor) can render after the pause; re-poll
+                # so the next attempt sees it.
+                time.sleep(1.0)
+                self.page.poll(None)
             if filled.get("ok"):
                 st.phase = "submit"
                 st.last_action = now
