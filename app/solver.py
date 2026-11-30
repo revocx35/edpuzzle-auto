@@ -134,6 +134,7 @@ class Solver:
                 self.event(f"Question list unavailable ({quiz_error}); reading it from the page.",
                            "warn")
 
+        self._ensure_player()
         self._start_playback()
         started = time.time()
         last_play = started
@@ -198,6 +199,10 @@ class Solver:
                     if time.time() - last_play > 15:
                         self._start_playback()
                         last_play = time.time()
+                elif video is None and time.time() - last_play > 15:
+                    # Still on the overview (or a dead player): try to open it again.
+                    self._ensure_player(timeout=8)
+                    last_play = time.time()
 
             if time.time() - last_progress > 6 * 60:
                 raise JobError(
@@ -206,6 +211,23 @@ class Solver:
             time.sleep(l.tick)
 
     # ----------------------------------------------------------------- helpers
+    def _ensure_player(self, timeout: int = 20) -> bool:
+        """Edpuzzle shows an assignment overview first; the player is behind Resume."""
+        if self.page.video_state():
+            return True
+        result = self.page.call("enterPlayer", default={}) or {}
+        if result.get("ok"):
+            self.event(f"Opened the player ({result.get('via')}).", "info")
+        else:
+            self.event(f"No player control yet ({result.get('reason', 'unknown')}).", "warn")
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if self.page.video_state():
+                self.event("Player is up.", "info")
+                return True
+            time.sleep(1)
+        return False
+
     def _start_playback(self) -> None:
         result = self.page.play()
         if isinstance(result, dict) and result.get("ok"):

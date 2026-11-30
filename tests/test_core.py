@@ -255,3 +255,28 @@ def test_solver_refuses_to_finish_before_the_last_question():
     assert solver._can_finish({"ended": True}) is True
     solver.totals.answered = 3
     assert solver._can_finish({"ended": False}) is True
+
+class OverviewPage(FakePage):
+    """Edpuzzle's assignment overview: no player until Resume is pressed."""
+
+    def __init__(self):
+        super().__init__()
+        self.player_open = False
+        self.entered = 0
+
+    def video_state(self):
+        return dict(self.video) if self.player_open else None
+
+    def call(self, method, *args, default=None):
+        if method == "enterPlayer":
+            self.entered += 1
+            self.player_open = True
+            return {"ok": True, "via": "button:resume"}
+        return super().call(method, *args, default=default)
+
+
+def test_solver_opens_the_player_from_the_overview():
+    page = OverviewPage()
+    result = run_solver(page, FakeLLM())
+    assert page.entered == 1, "Resume was clicked exactly once"
+    assert result["state"] == "succeeded"

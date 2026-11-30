@@ -204,6 +204,42 @@
     return !!videoEl();
   };
 
+  /** Open the player from the assignment overview ("Resume" / the video tile). */
+  S.enterPlayer = function () {
+    var doc = root.document;
+    var wanted = /^(resume|start|start assignment|start activity|begin|continue|play|watch)$/i;
+    var nodes = doc.querySelectorAll("button,a,[role=\"button\"]");
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i];
+      if (el.closest && el.closest("#epai-root")) continue;
+      var text = String(el.innerText != null ? el.innerText : el.textContent || "").trim();
+      if (!text || text.length > 20 || !wanted.test(text)) continue;
+      var r = el.getBoundingClientRect();
+      if (!r || r.width <= 0 || r.height <= 0) continue;
+      try {
+        el.click();
+        return { ok: true, via: "button:" + text.toLowerCase() };
+      } catch (e) { /* try the next one */ }
+    }
+    var thumb = doc.querySelector('[class*="thumbnail" i],[class*="preview" i],' +
+      '[class*="media-card" i],img[src*="youtube"],img[src*="cloudfront"]');
+    if (thumb && (!thumb.closest || !thumb.closest("#epai-root"))) {
+      var target = (thumb.closest && thumb.closest('a,button,[role="button"]')) || thumb;
+      try {
+        target.click();
+        return { ok: true, via: "thumbnail" };
+      } catch (e) { /* ignore */ }
+    }
+    var play = doc.querySelector('[aria-label*="play" i],.ytp-large-play-button');
+    if (play) {
+      try {
+        play.click();
+        return { ok: true, via: "play-control" };
+      } catch (e) { /* ignore */ }
+    }
+    return { ok: false, reason: "no start or resume control on this page" };
+  };
+
   S.loginWall = function () {
     var doc = root.document;
     var href = String((root.location && root.location.href) || "");

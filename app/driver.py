@@ -230,6 +230,14 @@ class Driver:
         data = self.call("poll", time_hint if time_hint is not None else None, default={})
         return data if isinstance(data, dict) else {}
 
+    def has_video(self) -> bool:
+        return self.video_state() is not None
+
+    def enter_player(self) -> dict:
+        """Click Resume / Start / the video tile on the assignment overview."""
+        result = self.call("enterPlayer", default={})
+        return result if isinstance(result, dict) else {}
+
     def configure_quiz(self, quiz: dict) -> int:
         return int(self.call("configure", quiz, default=0) or 0)
 
