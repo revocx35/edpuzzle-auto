@@ -217,9 +217,9 @@
     var locked = false;
     try {
       var doc = root.document;
-      var fb = doc.querySelector('[data-test-id="feedback-content"]');
+      var fbNode = doc.querySelector('[data-test-id="feedback-content"]');
       // An empty feedback node is a leftover from the previous card, not a verdict.
-      alreadyAnswered = !!(fb && String(fb.textContent || "").trim().length > 0);
+      alreadyAnswered = !!(fbNode && String(fbNode.textContent || "").trim().length > 0);
       var inputs = doc.querySelectorAll('input[type="radio"][name="single-choice"],' +
         'input[type="checkbox"][name*="choice"]');
       if (inputs.length) {
