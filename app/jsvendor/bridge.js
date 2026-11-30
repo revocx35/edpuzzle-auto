@@ -91,7 +91,18 @@
   }
 
   /** One poll: everything the driver needs, in a single round trip. */
+  /** The bundled extension's panel floats over the card; hide it while the app drives. */
+  function hideExtensionUi() {
+    try {
+      var root = root.document.getElementById("epai-root");
+      if (root) root.style.setProperty("display", "none", "important");
+      var bubble = root.document.getElementById("epai-bubble");
+      if (bubble) bubble.style.setProperty("display", "none", "important");
+    } catch (e) { /* ignore */ }
+  }
+
   S.poll = function (timeHint) {
+    hideExtensionUi();
     var d = pick(timeHint);
     S.draft = d;
     var selected = [];

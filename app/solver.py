@@ -282,7 +282,7 @@ class Solver:
         """Advance the state machine by at most one action. Returns True if it acted."""
         l = self.limits
         text = str(question.get("text") or "")
-        if not question.get("el"):
+        if not question.get("el") and not poll.get("already_answered"):
             # The question list is known before Edpuzzle renders the card, and
             # clicking or typing into a card that is not there cannot work.
             if not self._missing_card_logged:

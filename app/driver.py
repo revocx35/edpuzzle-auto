@@ -282,7 +282,7 @@ class Driver:
                 var el = nodes[i];
                 if (el.closest && el.closest("#epai-root")) continue;
                 var t = String(el.textContent || "").toLowerCase();
-                if (t.indexOf(probe) < 0 || t.length > 4000) continue;
+                if (t.indexOf(probe) < 0 || t.length > 12000) continue;
                 if (!best || t.length < best.len) best = { el: el, len: t.length };
               }
             }
