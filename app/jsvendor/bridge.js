@@ -191,8 +191,10 @@
     }
     var submit = null;
     var advance = null;
-    if (d) {
-      var scope = promptScope(d);
+    {
+      // Buttons matter even when no question is detected: after a submit the
+      // card stops matching but its Continue is the way forward.
+      var scope = promptScope(d || { text: "", el: null });
       var s = EPAI.scrape.findAction(scope, "submit", { enabledOnly: false });
       if (s) submit = { label: s.label, enabled: !!s.enabled };
       var a = EPAI.scrape.findAction(scope, "advance", { depth: 14, enabledOnly: false });
