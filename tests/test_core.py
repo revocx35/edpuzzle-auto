@@ -335,3 +335,23 @@ def test_solver_skips_a_question_that_was_already_answered():
     assert ("advance",) in page.clicks
     assert ("submit",) not in page.clicks
     assert result["answered"] == 1
+
+
+def test_solver_does_not_revisit_a_skipped_question():
+    """Already answered and no Continue: keep waiting, never call the model again."""
+
+    class StuckPage(FakePage):
+        def call(self, method, *args, default=None):
+            if method == "click" and args and args[0] == "advance":
+                return {"ok": False, "reason": "no advance button"}
+            return super().call(method, *args, default=default)
+
+    page = StuckPage()
+    page.already_answered = True
+    llm = FakeLLM()
+    solver = Solver(page=page, llm=llm,
+                    limits=Limits(tick=0.01, max_seconds=2, submit_delay=0))
+    with pytest.raises(JobError) as err:
+        solver.run("https://edpuzzle.com/assignments/x/watch")
+    assert err.value.code == "timeout"
+    assert llm.calls == 0

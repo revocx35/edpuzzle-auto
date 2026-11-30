@@ -91,6 +91,7 @@ class Solver:
         self.total_questions = 0
         self.video_title = ""
         self.debug_path = debug_path
+        self.skipped: set[str] = set()
         self._dumped = False
 
     # ------------------------------------------------------------------ events
@@ -284,16 +285,19 @@ class Solver:
 
         if not self.current or self.current.signature != signature:
             self.current = QuestionState(signature=signature, text=text, options=options)
-            if poll.get("already_answered"):
+            if poll.get("already_answered") or signature in self.skipped:
                 # Edpuzzle is replaying a question that was answered before: the
                 # inputs are disabled, so clicking can never select anything.
+                first_time = signature not in self.skipped
+                self.skipped.add(signature)
                 result = self._click_action("advance")
                 if result.get("ok"):
                     self.totals.answered += 1
                     self.event("Question was already answered — continued past it.", "info")
                     self.current = None
-                else:
-                    self.event("Question already answered and no Continue button — waiting.", "warn")
+                elif first_time:
+                    self.event("Question already answered; waiting for a Continue button.", "warn")
+                self.current = None
                 return True
             if not self._dumped:
                 self._dumped = True
@@ -363,6 +367,18 @@ class Solver:
         answer = answers.coerce_answer(parsed, st.options)
         if not answer["indices"] and not answer["text"]:
             raise JobError("The model returned an empty answer.", "bad_response")
+        if not answer["indices"] and st.options and answer.get("text"):
+            best, best_score = -1, 0.0
+            for i, opt in enumerate(st.options):
+                score = answers.similarity(answer["text"], opt)
+                if score > best_score:
+                    best, best_score = i, score
+            if best >= 0 and best_score >= 0.3:
+                answer["indices"] = [best]
+                self.event(
+                    f"Model paraphrased the answer; closest option is "
+                    f"“{answers.clean_choice(st.options[best])[:60]}” "
+                    f"({round(best_score * 100)}% similar).", "warn")
         st.answer = answer
         st.chosen = list(answer["indices"])
         self.cache[st.signature] = answer
