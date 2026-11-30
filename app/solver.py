@@ -301,6 +301,11 @@ class Solver:
                         detail = self.page.dump_card()
                     except Exception:  # noqa: BLE001
                         detail = {}
+                    try:
+                        if self.debug_path:
+                            self.page.screenshot(self.debug_path.replace("-card.html", "-paused.png"))
+                    except Exception:  # noqa: BLE001
+                        pass
                     self.event("Question already answered; waiting for a Continue button. "
                                + json.dumps({"advance": poll.get("advance"),
                                              "finish": poll.get("finish"),

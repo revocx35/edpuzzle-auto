@@ -299,10 +299,18 @@
     var btns = scope ? scope.querySelectorAll('button,[role="button"]') : [];
     for (var i = 0; i < btns.length && i < 10; i += 1) {
       if (btns[i].closest && btns[i].closest("#epai-root")) continue;
+      var br = btns[i].getBoundingClientRect();
+      var bcs = getComputedStyle(btns[i]);
       out.buttons.push({
         text: String(btns[i].innerText || "").trim().slice(0, 24),
         disabled: btns[i].disabled === true,
-        ariaDisabled: btns[i].getAttribute("aria-disabled")
+        ariaDisabled: btns[i].getAttribute("aria-disabled"),
+        disabledAttr: btns[i].getAttribute("disabled"),
+        visible: !!br && br.width > 0 && br.height > 0,
+        w: br ? Math.round(br.width) : 0,
+        h: br ? Math.round(br.height) : 0,
+        pointerEvents: bcs ? bcs.pointerEvents : null,
+        opacity: bcs ? bcs.opacity : null
       });
     }
     return out;
