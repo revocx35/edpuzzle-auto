@@ -501,6 +501,16 @@ def request_changes(homework_id: str, body: NoteIn):
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
 
 
+@router.post("/api/homework/{homework_id}/upload-draft")
+def upload_draft(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.upload_draft(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
 @router.get("/api/homework/{homework_id}/finished")
 def finished_file(homework_id: str):
     ctx = require()
@@ -624,6 +634,17 @@ def agent_request_changes(homework_id: str, body: NoteIn):
     ctx = require()
     try:
         homework = homework_mod.request_revision(ctx.store, homework_id, body.note)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/agent/homework/{homework_id}/upload-draft")
+def agent_upload_draft(homework_id: str):
+    """Put the stored PDF on Classroom as a draft, through telerouter."""
+    ctx = require()
+    try:
+        homework = homework_mod.upload_draft(ctx.store, homework_id)
     except homework_mod.HomeworkError as exc:
         raise _hw_error(exc) from exc
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}

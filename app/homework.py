@@ -15,6 +15,7 @@ import json
 import time
 from typing import Any, Optional
 
+from . import classroom
 from . import llm as llm_mod
 from . import pdf as pdf_mod
 from . import review as review_mod
@@ -79,6 +80,7 @@ def view(store, homework: dict, events: Optional[list[dict]] = None) -> dict[str
         "submission_url": (f"/api/homework/{homework['id']}/submission.pdf"
                            if homework.get("submission_file") else ""),
         "finished_file": homework.get("finished_file") or "",
+        "draft_at": homework.get("draft_at"),
         "finished_url": (f"/api/homework/{homework['id']}/finished"
                          if homework.get("finished_file") else ""),
         "created_at": homework.get("created_at"),
@@ -421,4 +423,33 @@ def cancel(store, homework_id: str) -> dict:
         return homework
     store.update_homework(homework_id, state=CANCELLED)
     store.homework_event(homework_id, "Cancelled.", level="warn")
+    return _get(store, homework_id)
+
+
+def upload_draft(store, homework_id: str) -> dict:
+    """Put the stored PDF on Classroom's 'Your work' as a draft (never turned in)."""
+    homework = _get(store, homework_id)
+    if homework["state"] == CANCELLED:
+        raise HomeworkError("Cancelled homework cannot be uploaded.", "bad_state")
+    stored = homework.get("submission_file")
+    if not stored:
+        raise HomeworkError("There is no PDF to upload.", "upload_required")
+    path = pdf_mod.path_of(UPLOAD_DIR, stored)
+    if not path:
+        raise HomeworkError("The PDF file is missing on disk.", "upload_required")
+    if not homework.get("course_id") or not homework.get("coursework_id"):
+        raise HomeworkError("This entry has no Classroom ids — find it again from Classroom.", "not_found")
+
+    with open(path, "rb") as fh:
+        data = fh.read()
+    title = (homework.get("title") or "homework").strip()[:60]
+    filename = "".join(c if c.isalnum() or c in " ._-" else "-" for c in title).strip() or "homework"
+    try:
+        classroom.upload_draft(store.config(), homework["course_id"], homework["coursework_id"],
+                               filename + ".pdf", data)
+    except classroom.ClassroomError as exc:
+        store.homework_event(homework_id, f"Draft upload failed: {exc}", level="error")
+        raise HomeworkError(str(exc), exc.code) from exc
+    store.update_homework(homework_id, draft_at=time.time())
+    store.homework_event(homework_id, "Uploaded to Classroom as a draft — not turned in.", level="ok")
     return _get(store, homework_id)

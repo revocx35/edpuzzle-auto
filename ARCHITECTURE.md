@@ -169,6 +169,10 @@ any non-terminal ──(cancel)──► cancelled        uploaded ──(finish
 - `revision_requested` is the user's own read-back: `request_revision` stores his `user_note`
   and puts the entry back on the agent queue ahead of new work. The review prompt carries the
   note, and it clears once the revision has been reviewed.
+- **Draft upload** (`upload_draft`) is the only Classroom write: it prepares a one-time upload
+  with telerouter, POSTs the PDF (25 MB cap) and attaches it as a DRAFT — never a turn-in. It
+  needs the entry's `course_id`/`coursework_id` and a configured telerouter. The upload URL
+  from telerouter's command is loopback, so it is rebuilt from the configured host.
 
 - `discovered` is what the agent found; nothing is solved until the user approves it into
   the queue (capacity `QUEUE_CAP`, 25).

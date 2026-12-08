@@ -223,6 +223,18 @@ def build(store, runner) -> FastMCP:
         return {"ok": True, "homework": homework_mod.view(store, homework)}
 
     @mcp.tool()
+    def upload_draft(homework_id: str) -> dict:
+        """Put the stored PDF on the assignment's Classroom 'Your work' as a draft.
+
+        Never turns it in. Needs telerouter configured and the entry's Classroom ids.
+        """
+        try:
+            homework = homework_mod.upload_draft(store, homework_id)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
     def finish_homework(homework_id: str) -> dict:
         """Mark a reviewed homework finished (the user has uploaded the finished file)."""
         try:
@@ -263,7 +275,8 @@ def build(store, runner) -> FastMCP:
 TOOLS = ["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "classroom_overview",
          "discover_homework", "homework_queue",
          "submit_homework", "revise_homework", "review_homework", "homework_status",
-         "list_homework", "finish_homework", "cancel_homework", "request_revision", "app_status"]
+         "list_homework", "finish_homework", "cancel_homework", "request_revision", "upload_draft",
+         "app_status"]
 
 
 def describe_tools() -> str:

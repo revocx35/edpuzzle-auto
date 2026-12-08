@@ -422,7 +422,7 @@ def _rpc_response(text: str) -> httpx.Response:
 def test_classroom_overview_decodes_the_tool_payload(monkeypatch):
     calls = []
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, verify=None):
         calls.append(json)
         assert json is not None
         if json["method"] == "initialize":
@@ -455,3 +455,62 @@ def test_classroom_needs_a_url():
     with pytest.raises(classroom.ClassroomError) as exc:
         classroom.overview({})
     assert exc.value.code == "not_configured"
+
+
+# ------------------------------------------------------------- draft uploads
+def test_classroom_upload_rewrites_loopback_and_attaches(monkeypatch):
+    seen = {}
+
+    def fake_tool(cfg, name, args):
+        seen.setdefault("tools", []).append(name)
+        if name == "classroom_prepare_upload":
+            return {"upload_id": "u1",
+                    "command": "curl -H 'X-Upload-Code: code123' --data-binary @x "
+                               "http://127.0.0.1:47801/v1/classroom/uploads"}
+        return {"ok": True, "draft": "attached"}
+
+    def fake_post(url, content=None, headers=None, timeout=None, verify=None):
+        seen["url"] = url
+        seen["code"] = (headers or {}).get("X-Upload-Code")
+        seen["bytes"] = content
+        return httpx.Response(200, json={"ok": True})
+
+    monkeypatch.setattr(classroom, "_tool", fake_tool)
+    monkeypatch.setattr(classroom.httpx, "post", fake_post)
+    result = classroom.upload_draft(
+        {"telerouter_url": "https://192.168.68.45:8443/mcp", "telerouter_token": "t"},
+        "c1", "w1", "answers.pdf", b"%PDF-1.4")
+    assert result["ok"] is True
+    assert seen["url"] == "https://192.168.68.45:8443/v1/classroom/uploads"
+    assert seen["code"] == "code123" and seen["bytes"] == b"%PDF-1.4"
+    assert seen["tools"] == ["classroom_prepare_upload", "classroom_attach_draft"]
+
+
+def test_homework_upload_draft_needs_ids_and_sets_the_stamp(store, fake_llm, monkeypatch):
+    hw = homework_mod.submit(store, title="Draft me", pdf_bytes=make_pdf(1))
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.upload_draft(store, hw["id"])
+    assert exc.value.code == "not_found"
+
+    store.update_homework(hw["id"], course_id="c1", coursework_id="w1")
+    calls = []
+    monkeypatch.setattr("app.homework.classroom.upload_draft",
+                        lambda *a, **k: calls.append(a) or {"ok": True})
+    hw = homework_mod.upload_draft(store, hw["id"])
+    assert hw["draft_at"]
+    assert calls and calls[0][1:3] == ("c1", "w1")
+    assert "as a draft" in " ".join(e["message"] for e in store.homework_events(hw["id"]))
+
+
+def test_homework_upload_draft_reports_telerouter_errors(store, fake_llm, monkeypatch):
+    hw = homework_mod.submit(store, title="Nope", pdf_bytes=make_pdf(1))
+    store.update_homework(hw["id"], course_id="c1", coursework_id="w1")
+
+    def boom(*a, **k):
+        raise classroom.ClassroomError("already turned in", "provider")
+
+    monkeypatch.setattr("app.homework.classroom.upload_draft", boom)
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.upload_draft(store, hw["id"])
+    assert "already turned in" in str(exc.value)
+    assert "Draft upload failed" in " ".join(e["message"] for e in store.homework_events(hw["id"]))

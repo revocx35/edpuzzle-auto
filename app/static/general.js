@@ -131,6 +131,9 @@ function actions(hw) {
   if (hw.state === "revise" || hw.state === "submitted") {
     parts.push(`<button class="small" data-review="${esc(hw.homework_id)}">Review again</button>`);
   }
+  if (hw.has_pdf && hw.coursework_id && hw.state !== "cancelled") {
+    parts.push(`<button class="small" data-draft="${esc(hw.homework_id)}" title="Attach this PDF to Classroom's Your work as a draft — it is not turned in">${hw.draft_at ? "Draft uploaded" : "Upload draft"}</button>`);
+  }
   if (hw.state !== "finished" && hw.state !== "cancelled") {
     parts.push(`<button class="small ghost" data-cancel="${esc(hw.homework_id)}">Cancel</button>`);
   }
@@ -277,6 +280,22 @@ function bind() {
         state.drafts[`chg:${id}`] = "";
         await refresh(true);
         note0(id, "Sent — the agent picks it up on the next homework run.");
+      } catch (err) {
+        note0(id, err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-draft]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-draft");
+      btn.disabled = true;
+      note0(id, "Uploading to Classroom as a draft…");
+      try {
+        await api(`/api/homework/${id}/upload-draft`, { method: "POST" });
+        await refresh(true);
+        note0(id, "Draft is on Classroom — it is not turned in.");
       } catch (err) {
         note0(id, err.message);
         btn.disabled = false;

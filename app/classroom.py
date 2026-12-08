@@ -11,7 +11,9 @@ instructions. It is passed through as-is.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -62,7 +64,7 @@ def _rpc(cfg: dict, method: str, params: dict | None = None, rpc_id: int | None 
     if rpc_id is not None:
         payload["id"] = rpc_id
     try:
-        response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TIMEOUT)
+        response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TIMEOUT, verify=False)
     except httpx.HTTPError as exc:
         raise ClassroomError(f"Could not reach telerouter: {exc}", "network") from exc
     if response.status_code == 401:
@@ -117,3 +119,39 @@ def overview(cfg: dict, days: int = 14, past_days: int = 7, include_done: bool =
 def courses(cfg: dict) -> list[dict]:
     data = _tool(cfg, "classroom_list_courses", {})
     return [c for c in (data.get("courses") or []) if isinstance(c, dict)]
+
+
+def _upload_url(cfg: dict) -> str:
+    """The upload URL on the reachable telerouter host (its command says loopback)."""
+    base = urlparse(str(cfg.get("telerouter_url") or "").strip())
+    if not base.hostname:
+        raise ClassroomError("No telerouter URL configured — add one in Settings.", "not_configured")
+    scheme = base.scheme or "https"
+    port = f":{base.port}" if base.port else ""
+    return f"{scheme}://{base.hostname}{port}/v1/classroom/uploads"
+
+
+def upload_draft(cfg: dict, course: str, coursework_id: str, filename: str, data: bytes) -> dict:
+    """Put a file on an assignment's 'Your work' as a draft (never turned in)."""
+    if not course or not coursework_id:
+        raise ClassroomError("This homework has no Classroom course id — find it again.", "not_found")
+    prepared = _tool(cfg, "classroom_prepare_upload", {"filename": filename})
+    upload_id = str(prepared.get("upload_id") or "")
+    code = re.search(r"X-Upload-Code:\s*([^\s']+)", str(prepared.get("command") or ""))
+    if not upload_id or not code:
+        raise ClassroomError("telerouter did not return an upload slot.", "bad_response")
+
+    url = _upload_url(cfg)
+    headers = {"X-Upload-Code": code.group(1), "Content-Type": "application/pdf"}
+    try:
+        response = httpx.post(url, content=data, headers=headers, timeout=TIMEOUT, verify=False)
+    except httpx.HTTPError as exc:
+        raise ClassroomError(f"Could not send the file to telerouter: {exc}", "network") from exc
+    if response.status_code >= 400:
+        raise ClassroomError(f"telerouter refused the upload ({response.status_code}): "
+                             f"{response.text[:200]}", "upload_failed")
+
+    result = _tool(cfg, "classroom_attach_draft", {
+        "course": course, "coursework_id": coursework_id, "upload_id": upload_id,
+    })
+    return result if isinstance(result, dict) else {"ok": True}

@@ -59,6 +59,8 @@ guessing. The guards are the same ones the extension uses: whole-label button ma
    Uploading your own replacement file is optional.
 6. Disagree with something? **Request changes** takes a note in your own words; the entry
    goes back to the queue with that note and the next run fixes the PDF and re-reviews it.
+7. **Upload draft** attaches the PDF to the assignment's Classroom "Your work" through
+   telerouter. It is a draft only — you still press Turn in in Classroom.
 
 The review is deliberately strict: machine-sounding prose, missed sub-questions, wrong
 format, invented facts and missing working all count as problems. The minimum score and the
@@ -137,6 +139,7 @@ Tools:
 | `review_homework` | `homework_id` | run another review pass |
 | `list_homework` | `limit?` | recent homework, newest first |
 | `request_revision` | `homework_id`, `note` | send the work back with the user's words |
+| `upload_draft` | `homework_id` | attach the PDF to Classroom as a draft (never turns in) |
 | `finish_homework` | `homework_id` | `{ok}` after the upload |
 | `cancel_homework` | `homework_id` | `{ok}` |
 | `app_status` | — | model configured, classroom configured, busy, queue depth |
@@ -145,7 +148,8 @@ REST fallback for agents without MCP (same Bearer token): `POST /agent/solve`,
 `GET /agent/jobs/<id>`, `POST /agent/homework/discover`, `GET /agent/homework/queue`,
 `POST /agent/homework`, `GET /agent/homework/<id>`, `POST /agent/homework/<id>/revise`,
 `POST /agent/homework/<id>/review`, `POST /agent/homework/<id>/request-changes`,
-`POST /agent/homework/<id>/finish`, `POST /agent/homework/<id>/cancel`.
+`POST /agent/homework/<id>/finish`, `POST /agent/homework/<id>/cancel`,
+`POST /agent/homework/<id>/upload-draft`.
 
 ## Settings
 
@@ -197,7 +201,7 @@ The keys never enter the page. Model calls happen in the app process (`app/llm.p
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q      # 56 tests, no browser and no network
+.venv/bin/python -m pytest tests -q      # 59 tests, no browser and no network
 docker compose up -d --build             # the real thing
 ```
 
