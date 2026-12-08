@@ -134,6 +134,9 @@ function actions(hw) {
   if (hw.has_pdf && hw.coursework_id && hw.state !== "cancelled") {
     parts.push(`<button class="small" data-draft="${esc(hw.homework_id)}" title="Attach this PDF to Classroom's Your work as a draft — it is not turned in">${hw.draft_at ? "Draft uploaded" : "Upload draft"}</button>`);
   }
+  if (hw.state === "cancelled") {
+    parts.push(`<button class="small primary" data-reopen="${esc(hw.homework_id)}">Put back in found</button>`);
+  }
   if (hw.state !== "finished" && hw.state !== "cancelled") {
     parts.push(`<button class="small ghost" data-cancel="${esc(hw.homework_id)}">Cancel</button>`);
   }
@@ -226,6 +229,21 @@ function bind() {
       note(id, "Adding…");
       try {
         await api(`/api/homework/${id}/queue`, { method: "POST" });
+        await refresh(true);
+      } catch (err) {
+        note(id, err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-reopen]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-reopen");
+      btn.disabled = true;
+      note(id, "Putting it back…");
+      try {
+        await api(`/api/homework/${id}/reopen`, { method: "POST" });
         await refresh(true);
       } catch (err) {
         note(id, err.message);

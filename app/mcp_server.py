@@ -253,6 +253,15 @@ def build(store, runner) -> FastMCP:
         return {"ok": True, "homework": homework_mod.view(store, homework)}
 
     @mcp.tool()
+    def reopen_homework(homework_id: str) -> dict:
+        """Put a cancelled general homework entry back into the found list."""
+        try:
+            homework = homework_mod.reopen(store, homework_id)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
     def app_status() -> dict:
         """Whether the browser is reachable, whether a model key is set, and what is running."""
         cfg = store.config()
@@ -275,7 +284,7 @@ def build(store, runner) -> FastMCP:
 TOOLS = ["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "classroom_overview",
          "discover_homework", "homework_queue",
          "submit_homework", "revise_homework", "review_homework", "homework_status",
-         "list_homework", "finish_homework", "cancel_homework", "request_revision", "upload_draft",
+         "list_homework", "finish_homework", "cancel_homework", "reopen_homework", "request_revision", "upload_draft",
          "app_status"]
 
 

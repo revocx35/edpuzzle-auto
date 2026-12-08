@@ -482,6 +482,17 @@ def cancel_homework(homework_id: str):
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
 
 
+@router.post("/api/homework/{homework_id}/reopen")
+def reopen_homework(homework_id: str):
+    """A cancelled entry goes back into the found list."""
+    ctx = require()
+    try:
+        homework = homework_mod.reopen(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
 @router.post("/api/homework/{homework_id}/queue")
 def queue_homework(homework_id: str):
     ctx = require()
@@ -676,6 +687,17 @@ def agent_cancel_homework(homework_id: str):
     ctx = require()
     try:
         homework = homework_mod.cancel(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/agent/homework/{homework_id}/reopen")
+def agent_reopen_homework(homework_id: str):
+    """Put a cancelled entry back into the found list."""
+    ctx = require()
+    try:
+        homework = homework_mod.reopen(ctx.store, homework_id)
     except homework_mod.HomeworkError as exc:
         raise _hw_error(exc) from exc
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}

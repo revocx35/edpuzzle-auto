@@ -198,6 +198,21 @@ def test_add_to_queue_then_dequeue(store):
         homework_mod.dequeue(store, hw["id"])
 
 
+def test_cancelled_entry_can_go_back_to_found(store):
+    hw, _ = homework_mod.discover(store, title="Trig exercises", course="Maths")
+    cancelled = homework_mod.cancel(store, hw["id"])
+    assert cancelled["state"] == "cancelled"
+
+    back = homework_mod.reopen(store, hw["id"])
+    assert back["state"] == "discovered"
+    assert back["title"] == "Trig exercises"
+    assert "found list" in store.homework_events(hw["id"])[-1]["message"]
+
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.reopen(store, hw["id"])
+    assert exc.value.code == "bad_state"
+
+
 def test_queue_cap(store, monkeypatch):
     monkeypatch.setattr(homework_mod, "QUEUE_CAP", 2)
     ids = []

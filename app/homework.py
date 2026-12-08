@@ -426,6 +426,16 @@ def cancel(store, homework_id: str) -> dict:
     return _get(store, homework_id)
 
 
+def reopen(store, homework_id: str) -> dict:
+    """Put a cancelled entry back into the found list, unchanged otherwise."""
+    homework = _get(store, homework_id)
+    if homework["state"] != CANCELLED:
+        raise HomeworkError("Only a cancelled homework can be put back.", "bad_state")
+    store.update_homework(homework_id, state=DISCOVERED, finished_at=None)
+    store.homework_event(homework_id, "Put back in the found list.", level="info")
+    return _get(store, homework_id)
+
+
 def upload_draft(store, homework_id: str) -> dict:
     """Put the stored PDF on Classroom's 'Your work' as a draft (never turned in)."""
     homework = _get(store, homework_id)
