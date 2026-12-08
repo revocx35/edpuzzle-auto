@@ -103,8 +103,10 @@ function card(hw) {
     ? `<details><summary class="hw-meta">Instructions</summary>
         <div class="hw-preview">${esc(hw.instructions)}</div></details>` : "";
   const submission = hw.submission
-    ? `<details><summary class="hw-meta">Submission</summary>
-        <div class="hw-preview">${esc(hw.submission)}</div></details>` : "";
+    ? `<details class="hw-sub" open><summary class="hw-meta">View submission
+        <button class="small ghost" type="button" data-copy="${esc(hw.homework_id)}">Copy text</button>
+      </summary>
+        <div class="hw-preview" data-preview>${esc(hw.submission)}</div></details>` : "";
   return `<article class="hw" data-id="${esc(hw.homework_id)}">
     <div class="hw-head">
       <span class="state ${esc(hw.state)}">${esc(hw.state)}</span>
@@ -181,6 +183,20 @@ function bind() {
         await refresh();
       } catch (err) {
         note(id, err.message);
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-copy]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      const id = btn.getAttribute("data-copy");
+      const text = document.querySelector(`.hw[data-id="${id}"] [data-preview]`)?.textContent || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        note(id, "Submission copied.");
+      } catch (err) {
+        note(id, "Could not copy — select the text instead.");
       }
     });
   });
