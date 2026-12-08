@@ -46,15 +46,17 @@ guessing. The guards are the same ones the extension uses: whole-label button ma
 ## How general homework works
 
 1. An agent reads Google Classroom through telerouter (`classroom_overview` proxies the
-   due-work list), gets the PDF or finds the required book, and solves the questions.
-2. It calls `submit_homework` with the title, the teacher's instructions, the sources and
-   the full submission text. Rubikon's model reviews it immediately for human-likeness and
-   completeness and stores every finding.
-3. A failing review sets `revise`; the agent calls `revise_homework` with corrected text and
+   due-work list), gets the PDF or finds the required book. Every task it finds is recorded
+   with `discover_homework` (deduplicated) and appears under **Found by the agent**.
+2. **You** press **Add to queue** on the tasks you want. Nothing is solved before that.
+3. On its next run the agent calls `homework_queue`, solves the approved items and hands the
+   work in with `submit_homework` + that entry's `homework_id`. Rubikon's model reviews it
+   immediately for human-likeness and completeness and stores every finding.
+4. A failing review sets `revise`; the agent calls `revise_homework` with corrected text and
    the review runs again. A passing review sets `ready` — the submission stays.
-4. **You** open General, fetch the finished homework, upload the file and press **Mark
-   finished**. Upload and finish are separate, so an unfinished draft never looks handed in.
-5. `finish_homework` (or the button) ends the entry.
+5. You fetch the finished homework, upload the file and press **Mark finished**. Upload and
+   finish are separate, so an unfinished draft never looks handed in.
+6. `finish_homework` (or the button) ends the entry.
 
 The review is deliberately strict: machine-sounding prose, missed sub-questions, wrong
 format, invented facts and missing working all count as problems. The minimum score and the
@@ -125,7 +127,9 @@ Tools:
 | `list_jobs` | `limit?` | recent Edpuzzle jobs, newest first |
 | `cancel_job` | `job_id` | `{ok}` |
 | `classroom_overview` | `days?`, `past_days?`, `include_done?` | Classroom's due pages through telerouter |
-| `submit_homework` | `title`, `submission`, `instructions?`, `subject?`, `course?`, `course_id?`, `coursework_id?`, `page_url?`, `due_at?`, `sources?` | homework with state `ready` or `revise` |
+| `discover_homework` | `title`, `instructions?`, `subject?`, `course?`, `course_id?`, `coursework_id?`, `page_url?`, `due_at?` | found entry, `created` false when it already exists |
+| `homework_queue` | `limit?` | approved work, oldest approval first |
+| `submit_homework` | `submission`, `homework_id?`, `title?`, `instructions?`, `sources?` | homework with state `ready` or `revise` |
 | `homework_status` | `homework_id` | state, verdict, problems, events |
 | `revise_homework` | `homework_id`, `submission`, `sources?`, `note?` | homework after the new review |
 | `review_homework` | `homework_id` | run another review pass |
@@ -135,9 +139,10 @@ Tools:
 | `app_status` | — | model configured, classroom configured, busy, queue depth |
 
 REST fallback for agents without MCP (same Bearer token): `POST /agent/solve`,
-`GET /agent/jobs/<id>`, `POST /agent/homework`, `GET /agent/homework/<id>`,
-`POST /agent/homework/<id>/revise`, `POST /agent/homework/<id>/review`,
-`POST /agent/homework/<id>/finish`, `POST /agent/homework/<id>/cancel`.
+`GET /agent/jobs/<id>`, `POST /agent/homework/discover`, `GET /agent/homework/queue`,
+`POST /agent/homework`, `GET /agent/homework/<id>`, `POST /agent/homework/<id>/revise`,
+`POST /agent/homework/<id>/review`, `POST /agent/homework/<id>/finish`,
+`POST /agent/homework/<id>/cancel`.
 
 ## Settings
 
@@ -187,7 +192,7 @@ The keys never enter the page. Model calls happen in the app process (`app/llm.p
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q      # 43 tests, no browser and no network
+.venv/bin/python -m pytest tests -q      # 48 tests, no browser and no network
 docker compose up -d --build             # the real thing
 ```
 

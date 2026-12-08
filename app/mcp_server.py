@@ -20,9 +20,11 @@ INSTRUCTIONS = (
     "hand-in desk for other schoolwork. For an Edpuzzle assignment call solve_edpuzzle and "
     "poll job_status until it is succeeded or failed.\n\n"
     "For any other homework: read the task (the classroom_overview tool proxies telerouter's "
-    "Google Classroom if configured, otherwise use your own Classroom access), solve it, then "
-    "call submit_homework with the title, the teacher's instructions and the full submission "
-    "text. Rubikon's own model reviews the submission for human-likeness and completeness. "
+    "Google Classroom if configured, otherwise use your own Classroom access) and record each "
+    "task you find with discover_homework — the user presses Add to queue on the General tab. "
+    "On the next run, call homework_queue, solve the approved items and call submit_homework "
+    "with their homework_id plus the full submission text. Rubikon's own model reviews the "
+    "submission for human-likeness and completeness. "
     "Poll homework_status: state 'revise' carries review problems — call revise_homework with "
     "the corrected full text and check again; state 'ready' means the review passed and the "
     "submission stays. After the user uploads the finished file, call finish_homework. "
@@ -106,12 +108,40 @@ def build(store, runner) -> FastMCP:
         return {"ok": True, **data}
 
     @mcp.tool()
-    def submit_homework(title: str, submission: str, instructions: str = "", subject: str = "",
-                        course: str = "", course_id: str = "", coursework_id: str = "",
-                        page_url: str = "", due_at: str = "",
-                        sources: list[str] | None = None) -> dict:
+    def discover_homework(title: str, instructions: str = "", subject: str = "", course: str = "",
+                          course_id: str = "", coursework_id: str = "", page_url: str = "",
+                          due_at: str = "") -> dict:
+        """Record a homework you found so the user can approve it into the queue.
+
+        Nothing is solved yet. Deduplicated on coursework_id (or course + title), so
+        a repeated classroom pass returns the existing entry with created=false.
+        """
+        try:
+            homework, created = homework_mod.discover(
+                store, title=title, instructions=instructions, subject=subject, course=course,
+                course_id=course_id, coursework_id=coursework_id, page_url=page_url, due_at=due_at,
+            )
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "created": created, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
+    def homework_queue(limit: int = 25) -> dict:
+        """Approved homework waiting to be solved, oldest approval first.
+
+        Call this on a run, solve each item, then submit_homework with its homework_id.
+        """
+        rows = homework_mod.queue(store, limit=max(1, min(int(limit or 25), 100)))
+        return {"ok": True, "homework": [homework_mod.view(store, h) for h in rows]}
+
+    @mcp.tool()
+    def submit_homework(title: str = "", submission: str = "", instructions: str = "",
+                        subject: str = "", course: str = "", course_id: str = "",
+                        coursework_id: str = "", page_url: str = "", due_at: str = "",
+                        sources: list[str] | None = None, homework_id: str = "") -> dict:
         """Hand in a solved non-Edpuzzle homework and let Rubikon review it.
 
+        Pass homework_id to fill a queued discovery instead of creating a new record.
         submission is the full text the student would hand in. The review runs
         immediately; the returned homework has state 'ready' (passed, submission
         stays) or 'revise' (fix the listed problems and call revise_homework).
@@ -121,7 +151,7 @@ def build(store, runner) -> FastMCP:
                 store, title=title, submission=submission, instructions=instructions,
                 subject=subject, course=course, course_id=course_id,
                 coursework_id=coursework_id, page_url=page_url, due_at=due_at,
-                sources=sources or [],
+                sources=sources or [], homework_id=homework_id,
             )
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
@@ -201,6 +231,7 @@ def build(store, runner) -> FastMCP:
 
 
 TOOLS = ["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "classroom_overview",
+         "discover_homework", "homework_queue",
          "submit_homework", "revise_homework", "review_homework", "homework_status",
          "list_homework", "finish_homework", "cancel_homework", "app_status"]
 

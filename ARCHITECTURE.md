@@ -65,7 +65,8 @@ UI / MCP ──POST /api/jobs | solve_edpuzzle──► Store (SQLite, state=que
 ```
 General
 Agent ──classroom_overview──► telerouter MCP ──► Google Classroom (read-only pages)
-Agent ──submit_homework / revise_homework──► homework service
+Agent ──discover_homework──► discovered list ──(user: Add to queue)──► queued
+Agent next run ──homework_queue──► queued items ──submit_homework(homework_id)──► review
                                               │
                                      Review (app/review.py) ──► LLM
                                               │
@@ -107,8 +108,9 @@ The prompt therefore carries the question, the options and the video title. This
 deliberate trade: a frame pipeline would need a screenshot channel from VNC into the model.
 
 **General homework is text, not a browser run.** Classroom hands out PDFs and textbook
-questions; an agent already reads those well. Rubikon's value is the *review gate* and the
-record, so the state machine lives on the server and the browser stays free for Edpuzzle.
+questions; an agent already reads those well. Rubikon's value is the *approval queue*, the
+*review gate* and the record, so the state machine lives on the server and the browser stays
+free for Edpuzzle.
 
 **The review is a separate prompt and a separate budget.** `review_max_tokens` keeps the
 checker from rambling, `review_min_score` sets the bar, and `max_revisions` (default 6)
@@ -144,11 +146,24 @@ the last one `finishIfReady` presses Finish exactly once.
 ## Homework state machine
 
 ```
-submitted ─► reviewing ─┬─► revise ──(revise_homework)──► reviewing
-                        └─► ready ──(upload)──► uploaded ──(finish)──► finished
-either non-terminal ──(cancel)──► cancelled
+discovered ──(user: Add to queue)──► queued ──(submit_homework)──► submitted
+     ▲                                  │                              │
+     └──────────(dequeue)───────────────┘                              ▼
+                                                                  reviewing
+                                                                    │      │
+                                                        pass ◄──────┘      └──────► revise
+                                                          │                          │
+                                                          ▼                          │
+                                                        ready ──(upload)──► uploaded │
+                                                          ▲                          │
+                                                          └──────(revise_homework)────┘
+any non-terminal ──(cancel)──► cancelled        uploaded ──(finish)──► finished
 ```
 
+- `discovered` is what the agent found; nothing is solved until the user approves it into
+  the queue (capacity `QUEUE_CAP`, 25).
+- `homework_queue` returns `queued` items oldest approval first, and `submit_homework` with
+  a `homework_id` fills that entry instead of creating a duplicate.
 - `submitted` also appears when no model is configured: the work is stored and the review
   is skipped with a warning, so nothing is lost.
 - A provider error leaves the entry in `submitted` (or back in `revise`/`ready`) with an

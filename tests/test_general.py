@@ -146,6 +146,65 @@ def test_submit_requires_title_and_text(store, fake_llm):
         homework_mod.submit(store, title="T", submission="   ")
 
 
+# ------------------------------------------------------- discover and queue
+def test_discover_dedupes_and_waits_for_approval(store):
+    first, created = homework_mod.discover(
+        store, title="Worksheet 4", course="Physics", course_id="c1", coursework_id="w4")
+    assert created is True
+    assert first["state"] == "discovered"
+
+    again, created = homework_mod.discover(
+        store, title="Worksheet 4 (retitled)", course="Physics", course_id="c1",
+        coursework_id="w4")
+    assert created is False
+    assert again["id"] == first["id"]
+
+
+def test_add_to_queue_then_dequeue(store):
+    hw, _ = homework_mod.discover(store, title="Essay", course="History")
+    queued = homework_mod.enqueue(store, hw["id"])
+    assert queued["state"] == "queued"
+    assert [h["id"] for h in homework_mod.queue(store)] == [hw["id"]]
+
+    again = homework_mod.enqueue(store, hw["id"])
+    assert again["state"] == "queued"
+
+    back = homework_mod.dequeue(store, hw["id"])
+    assert back["state"] == "discovered"
+    assert homework_mod.queue(store) == []
+
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.dequeue(store, hw["id"])
+
+
+def test_queue_cap(store, monkeypatch):
+    monkeypatch.setattr(homework_mod, "QUEUE_CAP", 2)
+    ids = []
+    for n in range(3):
+        hw, _ = homework_mod.discover(store, title=f"Task {n}")
+        ids.append(hw["id"])
+    homework_mod.enqueue(store, ids[0])
+    homework_mod.enqueue(store, ids[1])
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.enqueue(store, ids[2])
+    assert exc.value.code == "queue_full"
+
+
+def test_submit_fills_a_queued_entry_instead_of_duplicating(store, fake_llm):
+    hw, _ = homework_mod.discover(
+        store, title="Questions 1-5", course="Physics", instructions="Show working.",
+        coursework_id="cw9")
+    homework_mod.enqueue(store, hw["id"])
+
+    filled = homework_mod.submit(store, homework_id=hw["id"], submission="1) W = F·d …")
+    assert filled["state"] == "ready"
+    assert filled["title"] == "Questions 1-5"
+    assert filled["instructions"] == "Show working."
+    assert len(store.homeworks(limit=50)) == 1
+    events = " | ".join(e["message"] for e in store.homework_events(hw["id"]))
+    assert "Added to the queue" in events and "filled in by the agent" in events
+
+
 # ------------------------------------------------------------------- HTTP API
 def test_agent_homework_round_trip(client, monkeypatch):
     # The app store is already built by the test run; use its real DB and a fake model.
@@ -178,6 +237,32 @@ def test_agent_homework_round_trip(client, monkeypatch):
     assert client.get(f"/agent/homework/{hid}", headers=headers).status_code == 200
     assert any(h["homework_id"] == hid for h in
                client.get("/api/homework").json()["homework"])
+
+
+def test_agent_discover_and_queue_round_trip(client, monkeypatch):
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: FakeLLM())
+    headers = {"Authorization": "Bearer test-token"}
+
+    res = client.post("/agent/homework/discover", headers=headers, json={
+        "title": "Reading response", "course": "English", "coursework_id": "eng-7",
+        "due_at": "9 Ara 22:00"})
+    assert res.status_code == 200, res.text
+    hw = res.json()["homework"]
+    assert hw["state"] == "discovered" and res.json()["created"] is True
+
+    dup = client.post("/agent/homework/discover", headers=headers, json={
+        "title": "Reading response", "course": "English", "coursework_id": "eng-7"}).json()
+    assert dup["created"] is False and dup["homework"]["homework_id"] == hw["homework_id"]
+
+    assert client.post(f"/api/homework/{hw['homework_id']}/queue").json()["homework"]["state"] == "queued"
+    queue = client.get("/agent/homework/queue", headers=headers).json()["homework"]
+    assert hw["homework_id"] in [h["homework_id"] for h in queue]
+
+    res = client.post("/agent/homework", headers=headers, json={
+        "homework_id": hw["homework_id"], "submission": "The chapter argues …"})
+    assert res.status_code == 200, res.text
+    assert res.json()["homework"]["state"] == "ready"
+    assert res.json()["homework"]["title"] == "Reading response"
 
 
 def test_upload_rejects_unknown_extensions(client, monkeypatch):

@@ -183,6 +183,8 @@ footer.foot { color: #565d73; font-size: 11px; text-align: center; padding: 10px
 
 /* ------------------------------------------------------------- general tab */
 .state.ready { color: #fca5a5; }
+.state.discovered { color: #fda4af; }
+.state.queued { color: #fdba74; font-weight: 800; }
 .state.uploaded { color: #fdba74; }
 .state.finished { color: var(--ok); }
 .state.revise { color: #fcd34d; }

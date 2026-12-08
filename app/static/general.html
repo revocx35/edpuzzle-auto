@@ -47,7 +47,32 @@
 
   <section class="panel">
     <div class="row">
-      <h2 style="margin:0">Homework</h2>
+      <h2 style="margin:0">Found by the agent</h2>
+      <span class="hint" id="foundCount"></span>
+    </div>
+    <p class="hint" style="margin-top:8px">
+      These are not solved yet. Press <strong>Add to queue</strong> and the next agent run
+      picks the work up.
+    </p>
+    <div class="hw-list" id="foundList" style="margin-top:12px">
+      <p class="hint">Nothing found yet.</p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2 style="margin:0">Queue</h2>
+      <span class="hint" id="queueCount"></span>
+    </div>
+    <p class="hint" style="margin-top:8px">Approved work, oldest first — the agent does these on its next run.</p>
+    <div class="hw-list" id="queueList" style="margin-top:12px">
+      <p class="hint">The queue is empty.</p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2 style="margin:0">Submitted work</h2>
       <span class="hint" id="hwCount"></span>
     </div>
     <div class="hw-list" id="hwList" style="margin-top:12px">

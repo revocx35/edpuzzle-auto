@@ -29,7 +29,7 @@ MASK = "••••••••"
 
 
 class HomeworkIn(BaseModel):
-    title: str
+    title: str = ""
     submission: str
     instructions: str = ""
     subject: str = ""
@@ -39,6 +39,18 @@ class HomeworkIn(BaseModel):
     page_url: str = ""
     due_at: str = ""
     sources: list[str] = []
+    homework_id: str = ""
+
+
+class DiscoverIn(BaseModel):
+    title: str
+    instructions: str = ""
+    subject: str = ""
+    course: str = ""
+    course_id: str = ""
+    coursework_id: str = ""
+    page_url: str = ""
+    due_at: str = ""
 
 
 class ReviseIn(BaseModel):
@@ -438,6 +450,26 @@ def cancel_homework(homework_id: str):
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
 
 
+@router.post("/api/homework/{homework_id}/queue")
+def queue_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.enqueue(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/api/homework/{homework_id}/dequeue")
+def dequeue_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.dequeue(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
 @router.get("/api/homework/{homework_id}/finished")
 def finished_file(homework_id: str):
     ctx = require()
@@ -478,6 +510,26 @@ def agent_submit_homework(body: HomeworkIn):
 def agent_list_homework(limit: int = 20):
     ctx = require()
     rows = ctx.store.homeworks(limit=max(1, min(limit, 100)))
+    return {"ok": True, "homework": [homework_mod.view(ctx.store, h) for h in rows]}
+
+
+@router.post("/agent/homework/discover")
+def agent_discover_homework(body: DiscoverIn):
+    """Record homework the agent found; the user approves it into the queue."""
+    ctx = require()
+    try:
+        homework, created = homework_mod.discover(ctx.store, **body.model_dump())
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "created": created,
+            "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.get("/agent/homework/queue")
+def agent_homework_queue(limit: int = 25):
+    """The approved work an agent should solve on its next run, soonest first."""
+    ctx = require()
+    rows = homework_mod.queue(ctx.store, limit=max(1, min(limit, 100)))
     return {"ok": True, "homework": [homework_mod.view(ctx.store, h) for h in rows]}
 
 

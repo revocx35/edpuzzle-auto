@@ -25,11 +25,18 @@ READY = "ready"
 UPLOADED = "uploaded"
 FINISHED = "finished"
 CANCELLED = "cancelled"
+# Found by an agent, waiting for the user to approve it into the queue.
+DISCOVERED = "discovered"
+# Approved by the user; the next agent run picks it up.
+QUEUED = "queued"
 
-ACTIVE_STATES = (SUBMITTED, REVIEWING, REVISE, READY, UPLOADED)
+ACTIVE_STATES = (DISCOVERED, QUEUED, SUBMITTED, REVIEWING, REVISE, READY, UPLOADED)
 TERMINAL_STATES = (FINISHED, CANCELLED)
 # States where the user can hand in the finished file.
 UPLOAD_STATES = (READY, UPLOADED)
+# States a submission may start from.
+SUBMIT_STATES = (DISCOVERED, QUEUED, REVISE)
+QUEUE_CAP = 25
 
 
 class HomeworkError(RuntimeError):
@@ -99,12 +106,87 @@ def _get(store, homework_id: str) -> dict:
     return homework
 
 
-def submit(store, **fields: Any) -> dict:
-    """Create the entry from an agent submission and review it once."""
+def discover(store, **fields: Any) -> tuple[dict, bool]:
+    """Record a homework an agent found. Returns (homework, created).
+
+    Deduplicated on the Classroom coursework id, else on course + title, so a
+    second pass over the same list does not pile up duplicates.
+    """
     title = str(fields.get("title") or "").strip()
-    submission = str(fields.get("submission") or "").strip()
     if not title:
         raise HomeworkError("A title is required.", "bad_request")
+    coursework_id = str(fields.get("coursework_id") or "").strip()
+    course_id = str(fields.get("course_id") or "").strip()
+    course = str(fields.get("course") or "").strip()
+
+    for existing in store.homeworks(limit=300):
+        if existing["state"] in TERMINAL_STATES:
+            continue
+        if coursework_id and existing.get("coursework_id") == coursework_id:
+            return existing, False
+        if (not coursework_id and existing.get("title", "").lower() == title.lower()
+                and existing.get("course", "").lower() == course.lower()
+                and existing.get("course_id", "") == course_id):
+            return existing, False
+
+    homework = store.create_homework(
+        title=title[:300],
+        subject=str(fields.get("subject") or "").strip()[:120],
+        course=course[:200],
+        course_id=course_id[:200],
+        coursework_id=coursework_id[:200],
+        page_url=str(fields.get("page_url") or "").strip()[:500],
+        due_at=str(fields.get("due_at") or "").strip()[:80],
+        instructions=str(fields.get("instructions") or "").strip()[:20000],
+    )
+    store.update_homework(homework["id"], state=DISCOVERED)
+    store.homework_event(homework["id"], "Found by an agent — waiting for approval.", level="info")
+    return _get(store, homework["id"]), True
+
+
+def enqueue(store, homework_id: str) -> dict:
+    """The user's Add to queue: discovered/review changes become queued."""
+    homework = _get(store, homework_id)
+    if homework["state"] in TERMINAL_STATES:
+        raise HomeworkError(f"Homework is {homework['state']}; find it again.", "bad_state")
+    if homework["state"] == QUEUED:
+        return homework
+    if homework["state"] not in (DISCOVERED, REVISE, SUBMITTED):
+        raise HomeworkError(f"Homework is {homework['state']}; it is already past the queue.",
+                            "bad_state")
+    queued = [h for h in store.homeworks(limit=500, states=[QUEUED])]
+    if len(queued) >= QUEUE_CAP:
+        raise HomeworkError(f"The queue is full ({QUEUE_CAP}). Finish or remove one first.",
+                            "queue_full")
+    store.update_homework(homework_id, state=QUEUED)
+    store.homework_event(homework_id, "Added to the queue by the user.", level="ok")
+    return _get(store, homework_id)
+
+
+def dequeue(store, homework_id: str) -> dict:
+    """Take a queued entry back out; it returns to the discovered list."""
+    homework = _get(store, homework_id)
+    if homework["state"] != QUEUED:
+        raise HomeworkError("Only a queued homework can be removed from the queue.", "bad_state")
+    store.update_homework(homework_id, state=DISCOVERED)
+    store.homework_event(homework_id, "Removed from the queue.", level="warn")
+    return _get(store, homework_id)
+
+
+def queue(store, limit: int = 25) -> list[dict]:
+    """The work an agent should pick up on its next run, oldest approval first."""
+    rows = store.homeworks(limit=limit, states=[QUEUED])
+    return sorted(rows, key=lambda h: h.get("updated_at") or h.get("created_at") or 0)
+
+
+def submit(store, **fields: Any) -> dict:
+    """Create the entry from an agent submission and review it once.
+
+    With `homework_id` the submission fills an existing discovered/queued entry
+    instead of creating a second record for the same task.
+    """
+    title = str(fields.get("title") or "").strip()
+    submission = str(fields.get("submission") or "").strip()
     if not submission:
         raise HomeworkError("The submission text is empty — solve the work first.", "bad_request")
 
@@ -112,6 +194,31 @@ def submit(store, **fields: Any) -> dict:
     if isinstance(sources, str):
         sources = [sources]
     sources = [str(s).strip() for s in sources if str(s).strip()][:50]
+
+    homework_id = str(fields.get("homework_id") or "").strip()
+    if homework_id:
+        homework = _get(store, homework_id)
+        if homework["state"] in TERMINAL_STATES:
+            raise HomeworkError(f"Homework is {homework['state']}; find it again.", "bad_state")
+        patch = {
+            "submission": submission[:40000],
+            "sources": json.dumps(sources),
+            "state": SUBMITTED,
+        }
+        if title:
+            patch["title"] = title[:300]
+        if str(fields.get("instructions") or "").strip():
+            patch["instructions"] = str(fields["instructions"]).strip()[:20000]
+        store.update_homework(homework_id, **patch)
+        store.homework_event(homework_id, "Submission filled in by the agent.", level="info")
+        try:
+            review_now(store, homework_id)
+        except HomeworkError:
+            pass
+        return _get(store, homework_id)
+
+    if not title:
+        raise HomeworkError("A title is required.", "bad_request")
 
     homework = store.create_homework(
         title=title[:300],

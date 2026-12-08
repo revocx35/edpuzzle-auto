@@ -72,6 +72,12 @@ function reviewBlock(hw) {
 
 function actions(hw) {
   const parts = [];
+  if (hw.state === "discovered") {
+    parts.push(`<button class="primary small" data-queue="${esc(hw.homework_id)}">Add to queue</button>`);
+  }
+  if (hw.state === "queued") {
+    parts.push(`<button class="small ghost" data-dequeue="${esc(hw.homework_id)}">Remove from queue</button>`);
+  }
   if (hw.state === "ready" || hw.state === "uploaded") {
     parts.push(`<input type="file" data-upload="${esc(hw.homework_id)}"
       accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.docx,.odt,.pptx,.xlsx">`);
@@ -92,17 +98,25 @@ function actions(hw) {
 function card(hw) {
   const meta = [hw.course, hw.subject, hw.due_at ? `due ${hw.due_at}` : ""]
     .filter(Boolean).map(esc).join(" · ");
+  const stamp = hw.created_at ? `found ${fmtWhen(hw.created_at)}` : "";
+  const instructions = hw.instructions
+    ? `<details><summary class="hw-meta">Instructions</summary>
+        <div class="hw-preview">${esc(hw.instructions)}</div></details>` : "";
+  const submission = hw.submission
+    ? `<details><summary class="hw-meta">Submission</summary>
+        <div class="hw-preview">${esc(hw.submission)}</div></details>` : "";
   return `<article class="hw" data-id="${esc(hw.homework_id)}">
     <div class="hw-head">
       <span class="state ${esc(hw.state)}">${esc(hw.state)}</span>
       <h3>${esc(hw.title)}</h3>
       ${hw.revision ? `<span class="score">revision ${esc(hw.revision)}/${esc(hw.max_revisions)}</span>` : ""}
     </div>
-    <div class="hw-meta">${meta || "no course set"} · submitted ${fmtWhen(hw.created_at)}</div>
+    <div class="hw-meta">${meta || "no course set"} · ${stamp}</div>
     <div class="hw-body">
+      ${hw.page_url ? `<a class="hw-meta" href="${esc(hw.page_url)}" target="_blank" rel="noopener">Open on Classroom</a>` : ""}
       ${reviewBlock(hw)}
-      <details><summary class="hw-meta">Submission</summary>
-        <div class="hw-preview">${esc(hw.submission)}</div></details>
+      ${instructions}
+      ${submission}
       ${actions(hw)}
       <div class="hw-meta" data-note></div>
     </div>
@@ -111,14 +125,25 @@ function card(hw) {
 
 async function refresh() {
   try {
-    const data = await api("/api/homework?limit=60");
+    const data = await api("/api/homework?limit=100");
     const rows = data.homework || [];
-    $("hwCount").textContent = rows.length
-      ? `${rows.length} entr${rows.length === 1 ? "y" : "ies"} — ready ones wait for your upload`
-      : "";
-    $("hwList").innerHTML = rows.length
-      ? rows.map(card).join("")
-      : `<p class="hint">Nothing submitted yet. An agent hands work in over MCP.</p>`;
+    const found = rows.filter((h) => h.state === "discovered");
+    const queued = rows.filter((h) => h.state === "queued");
+    const rest = rows.filter((h) => h.state !== "discovered" && h.state !== "queued");
+
+    $("foundCount").textContent = found.length ? `${found.length} waiting for your OK` : "";
+    $("queueCount").textContent = queued.length ? `${queued.length} approved` : "";
+    $("hwCount").textContent = rest.length ? `${rest.length} entries` : "";
+
+    $("foundList").innerHTML = found.length
+      ? found.map(card).join("")
+      : `<p class="hint">Nothing found yet. An agent records Classroom homework here.</p>`;
+    $("queueList").innerHTML = queued.length
+      ? queued.map(card).join("")
+      : `<p class="hint">The queue is empty.</p>`;
+    $("hwList").innerHTML = rest.length
+      ? rest.map(card).join("")
+      : `<p class="hint">Nothing submitted yet.</p>`;
     bind();
   } catch (err) {
     $("hwList").innerHTML = `<p class="notice err">Could not load homework: ${esc(err.message)}</p>`;
@@ -133,6 +158,33 @@ function note(id, message, kind) {
 }
 
 function bind() {
+  document.querySelectorAll("[data-queue]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-queue");
+      btn.disabled = true;
+      note(id, "Adding…");
+      try {
+        await api(`/api/homework/${id}/queue`, { method: "POST" });
+        await refresh();
+      } catch (err) {
+        note(id, err.message);
+        btn.disabled = false;
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-dequeue]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-dequeue");
+      try {
+        await api(`/api/homework/${id}/dequeue`, { method: "POST" });
+        await refresh();
+      } catch (err) {
+        note(id, err.message);
+      }
+    });
+  });
+
   document.querySelectorAll("[data-review]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const id = btn.getAttribute("data-review");

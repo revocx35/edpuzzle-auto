@@ -52,6 +52,8 @@ def test_agent_endpoints_need_the_bearer_token(client):
     assert client.get("/agent/jobs/nope").status_code == 401
     assert client.post("/agent/homework", json={"title": "x", "submission": "y"}).status_code == 401
     assert client.get("/agent/homework").status_code == 401
+    assert client.post("/agent/homework/discover", json={"title": "x"}).status_code == 401
+    assert client.get("/agent/homework/queue").status_code == 401
     assert client.get("/mcp/").status_code in (401, 405)
 
     bad = {"Authorization": "Bearer wrong"}

@@ -37,8 +37,8 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
   `bridge.js` is ours and may change freely.
 - `app/quiz.py` — page-context fetch of Edpuzzle's API. Any new endpoint guess goes here,
   with a fallback, never as the only path.
-- `app/homework.py` — the General state machine (submit → review → revise/ready → upload →
-  finished). `app/review.py` is the review prompt and verdict parser; `app/classroom.py` is
+- `app/homework.py` — the General state machine (discover → queue → submit → review →
+  revise/ready → upload → finished). `app/review.py` is the review prompt and verdict parser; `app/classroom.py` is
   the read-only telerouter bridge. Keep all three free of DOM knowledge.
 - `app/api.py` / `app/mcp_server.py` — HTTP and MCP surfaces. Both must return
   `{ok: false, error}` rather than raising for user errors.
@@ -50,7 +50,7 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 43 tests, no browser or network needed
+.venv/bin/python -m pytest tests -q     # 48 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```
@@ -67,8 +67,11 @@ and telerouter — do not add live Classroom calls to the suite.
 - Jobs are the unit of truth for Edpuzzle; homework entries are the unit of truth for
   General. Every user-visible step must also be a store event, so the UI and the MCP show
   the same story.
-- The General tab is agent-first: the agent submits and revises, the user only uploads and
-  finishes. Keep both the REST and MCP surfaces in step with `app/homework.py`.
+- The General tab is agent-first and approval-gated: the agent records what it found
+  (`discover_homework`), the user approves it into the queue, the next run does the queued
+  work. `submit_homework` carries a `homework_id` so a submission fills its queue entry
+  instead of duplicating it. Keep both the REST and MCP surfaces in step with
+  `app/homework.py`.
 - The UI palette is red (`--brand-a/b/c`); new components take those tokens, not a new hue.
 
 ## Domain notes that save time
