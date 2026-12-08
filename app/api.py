@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 import os
+import re
+import time
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
+from . import classroom
+from . import homework as homework_mod
 from . import llm as llm_mod
 from . import urls
 from .context import CTX, job_summary, require
@@ -17,8 +21,30 @@ router = APIRouter()
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATIC = os.path.join(HERE, "static")
 SHOT_DIR = os.environ.get("SHOT_DIR", "/data/shots")
+UPLOAD_DIR = os.environ.get("UPLOAD_DIR", "/data/uploads")
+MAX_UPLOAD = 25 * 1024 * 1024
+UPLOAD_EXT = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".txt", ".md", ".docx", ".odt", ".pptx", ".xlsx"}
 
 MASK = "••••••••"
+
+
+class HomeworkIn(BaseModel):
+    title: str
+    submission: str
+    instructions: str = ""
+    subject: str = ""
+    course: str = ""
+    course_id: str = ""
+    coursework_id: str = ""
+    page_url: str = ""
+    due_at: str = ""
+    sources: list[str] = []
+
+
+class ReviseIn(BaseModel):
+    submission: str
+    sources: Optional[list[str]] = None
+    note: str = ""
 
 
 class JobIn(BaseModel):
@@ -33,6 +59,11 @@ class SettingsIn(BaseModel):
     llm_api_key: Optional[str] = None
     max_tokens: Optional[int] = None
     max_minutes: Optional[int] = None
+    review_max_tokens: Optional[int] = None
+    review_min_score: Optional[int] = None
+    max_revisions: Optional[int] = None
+    telerouter_url: Optional[str] = None
+    telerouter_token: Optional[str] = None
 
 
 class OpenIn(BaseModel):
@@ -48,6 +79,11 @@ def index():
 @router.get("/settings", include_in_schema=False)
 def settings_page():
     return FileResponse(os.path.join(STATIC, "settings.html"))
+
+
+@router.get("/general", include_in_schema=False)
+def general_page():
+    return FileResponse(os.path.join(STATIC, "general.html"))
 
 
 # ------------------------------------------------------------------ status
@@ -69,13 +105,15 @@ def status():
         "model_configured": llm.configured(),
         "max_minutes": cfg.get("max_minutes", 45),
         "extension_version": CTX.extension_version,
-        "uptime_seconds": int(__import__("time").time() - CTX.started_at),
+        "uptime_seconds": int(time.time() - CTX.started_at),
+        "homework": ctx.store.homework_counts(),
+        "classroom_configured": classroom.configured(cfg),
     }
 
 
 @router.get("/api/ping")
 def ping():
-    return {"ok": True, "app": "edpuzzle-auto"}
+    return {"ok": True, "app": "rubikon"}
 
 
 # -------------------------------------------------------------------- jobs
@@ -146,6 +184,12 @@ def get_settings():
         "llm_api_key_masked": llm_mod.mask(cfg.get("llm_api_key", "")),
         "max_tokens": cfg.get("max_tokens", 700),
         "max_minutes": cfg.get("max_minutes", 45),
+        "review_max_tokens": cfg.get("review_max_tokens", 900),
+        "review_min_score": cfg.get("review_min_score", 78),
+        "max_revisions": cfg.get("max_revisions", 6),
+        "telerouter_url": cfg.get("telerouter_url", ""),
+        "telerouter_token_set": bool(cfg.get("telerouter_token")),
+        "telerouter_token_masked": llm_mod.mask(cfg.get("telerouter_token", "")),
         "model_configured": llm.configured(),
         "api_token": ctx.store.token(),
         "mcp_url": "/mcp/",
@@ -157,20 +201,28 @@ def get_settings():
 def save_settings(body: SettingsIn):
     ctx = require()
     patch = body.model_dump(exclude_none=True)
-    if "llm_api_key" in patch:
-        value = str(patch["llm_api_key"]).strip()
-        if not value or value == MASK:
-            patch.pop("llm_api_key")
-        else:
-            patch["llm_api_key"] = value
+    for secret in ("llm_api_key", "telerouter_token"):
+        if secret in patch:
+            value = str(patch[secret]).strip()
+            if not value or value == MASK:
+                patch.pop(secret)
+            else:
+                patch[secret] = value
     if "llm_provider" in patch and patch["llm_provider"] not in ("openai", "anthropic"):
         raise HTTPException(status_code=400, detail="provider must be openai or anthropic")
     if "max_tokens" in patch:
         patch["max_tokens"] = max(64, min(4000, int(patch["max_tokens"])))
+    if "review_max_tokens" in patch:
+        patch["review_max_tokens"] = max(128, min(4000, int(patch["review_max_tokens"])))
+    if "review_min_score" in patch:
+        patch["review_min_score"] = max(0, min(100, int(patch["review_min_score"])))
+    if "max_revisions" in patch:
+        patch["max_revisions"] = max(1, min(20, int(patch["max_revisions"])))
     if "max_minutes" in patch:
         patch["max_minutes"] = max(5, min(180, int(patch["max_minutes"])))
-    if "llm_base_url" in patch:
-        patch["llm_base_url"] = str(patch["llm_base_url"]).strip()
+    for key in ("llm_base_url", "telerouter_url"):
+        if key in patch:
+            patch[key] = str(patch[key]).strip().rstrip("/")
     for k, v in patch.items():
         ctx.store.set(k, v)
     return get_settings()
@@ -294,3 +346,189 @@ def agent_job(job_id: str):
     if not job:
         raise HTTPException(status_code=404, detail="no such job")
     return {"ok": True, "job": job_summary(job), "events": ctx.store.events(job_id, limit=60)}
+
+
+# ------------------------------------------------------------- general (UI)
+def _hw_error(exc: homework_mod.HomeworkError) -> HTTPException:
+    status = {"not_found": 404, "bad_state": 409, "upload_required": 409}.get(exc.code, 400)
+    return HTTPException(status_code=status, detail=str(exc))
+
+
+def _safe_ext(filename: str) -> str:
+    ext = os.path.splitext(os.path.basename(filename or ""))[1].lower()
+    return ext if ext in UPLOAD_EXT else ""
+
+
+def _store_finished_upload(homework_id: str, filename: str, data: bytes) -> str:
+    ext = _safe_ext(filename)
+    if not ext:
+        raise HTTPException(status_code=400,
+                            detail="Use a PDF, image, text or Office file.")
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(status_code=413, detail="The file is larger than 25 MB.")
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", os.path.splitext(os.path.basename(filename))[0])[:60]
+    stored = f"{homework_id}-{stem or 'finished'}{ext}"
+    with open(os.path.join(UPLOAD_DIR, stored), "wb") as fh:
+        fh.write(data)
+    return stored
+
+
+@router.get("/api/homework")
+def list_homework(limit: int = 40):
+    ctx = require()
+    rows = ctx.store.homeworks(limit=max(1, min(limit, 200)))
+    return {"ok": True, "homework": [homework_mod.view(ctx.store, h) for h in rows]}
+
+
+@router.get("/api/homework/{homework_id}")
+def get_homework(homework_id: str):
+    ctx = require()
+    homework = ctx.store.homework(homework_id)
+    if not homework:
+        raise HTTPException(status_code=404, detail="no such homework")
+    return {
+        "ok": True,
+        "homework": homework_mod.view(ctx.store, homework, ctx.store.homework_events(homework_id)),
+    }
+
+
+@router.post("/api/homework/{homework_id}/review")
+def review_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.review_now(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/api/homework/{homework_id}/upload")
+async def upload_finished(homework_id: str, file: UploadFile = File(...)):
+    ctx = require()
+    homework = ctx.store.homework(homework_id)
+    if not homework:
+        raise HTTPException(status_code=404, detail="no such homework")
+    if homework["state"] not in homework_mod.UPLOAD_STATES:
+        raise HTTPException(status_code=409,
+                            detail="Upload the finished file only after the review passed.")
+    data = await file.read(MAX_UPLOAD + 1)
+    stored = _store_finished_upload(homework_id, file.filename or "finished", data)
+    homework = homework_mod.attach_finished(ctx.store, homework_id, stored)
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/api/homework/{homework_id}/finish")
+def finish_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.mark_finished(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/api/homework/{homework_id}/cancel")
+def cancel_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.cancel(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.get("/api/homework/{homework_id}/finished")
+def finished_file(homework_id: str):
+    ctx = require()
+    homework = ctx.store.homework(homework_id)
+    if not homework or not homework.get("finished_file"):
+        raise HTTPException(status_code=404, detail="no finished file")
+    path = os.path.join(UPLOAD_DIR, os.path.basename(homework["finished_file"]))
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="file missing")
+    name = homework["finished_file"].split("-", 1)[-1]
+    return FileResponse(path, filename=name)
+
+
+@router.get("/api/general/classroom")
+def classroom_overview(days: int = 14, past_days: int = 7, include_done: bool = False):
+    ctx = require()
+    cfg = ctx.store.config()
+    try:
+        data = classroom.overview(cfg, days=days, past_days=past_days, include_done=include_done)
+    except classroom.ClassroomError as exc:
+        return {"ok": False, "error": str(exc), "code": exc.code,
+                "configured": classroom.configured(cfg)}
+    return {"ok": True, **data, "configured": True}
+
+
+# -------------------------------------------------------- general (agents)
+@router.post("/agent/homework")
+def agent_submit_homework(body: HomeworkIn):
+    ctx = require()
+    try:
+        homework = homework_mod.submit(ctx.store, **body.model_dump())
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.get("/agent/homework")
+def agent_list_homework(limit: int = 20):
+    ctx = require()
+    rows = ctx.store.homeworks(limit=max(1, min(limit, 100)))
+    return {"ok": True, "homework": [homework_mod.view(ctx.store, h) for h in rows]}
+
+
+@router.get("/agent/homework/{homework_id}")
+def agent_homework(homework_id: str):
+    ctx = require()
+    homework = ctx.store.homework(homework_id)
+    if not homework:
+        raise HTTPException(status_code=404, detail="no such homework")
+    return {
+        "ok": True,
+        "homework": homework_mod.view(ctx.store, homework, ctx.store.homework_events(homework_id)),
+    }
+
+
+@router.post("/agent/homework/{homework_id}/revise")
+def agent_revise_homework(homework_id: str, body: ReviseIn):
+    ctx = require()
+    try:
+        homework = homework_mod.revise(ctx.store, homework_id, body.submission,
+                                       sources=body.sources, note=body.note)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/agent/homework/{homework_id}/review")
+def agent_review_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.review_now(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/agent/homework/{homework_id}/finish")
+def agent_finish_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.mark_finished(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
+
+
+@router.post("/agent/homework/{homework_id}/cancel")
+def agent_cancel_homework(homework_id: str):
+    ctx = require()
+    try:
+        homework = homework_mod.cancel(ctx.store, homework_id)
+    except homework_mod.HomeworkError as exc:
+        raise _hw_error(exc) from exc
+    return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}

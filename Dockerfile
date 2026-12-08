@@ -36,7 +36,7 @@ COPY docker/user.js /opt/edpuzzle/user.js
 COPY ext/edpuzzle_ai.xpi /opt/edpuzzle/ext/edpuzzle_ai.xpi
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh \
-    && mkdir -p /data/firefox/profile /data/firefox/home /data/shots
+    && mkdir -p /data/firefox/profile /data/firefox/home /data/shots /data/uploads
 
 VOLUME ["/data"]
 EXPOSE 8080

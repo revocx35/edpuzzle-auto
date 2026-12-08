@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rubikon — General</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="mark">RB</div>
+    <div>
+      <h1>Rubikon</h1>
+      <small>general homework</small>
+    </div>
+  </div>
+  <nav class="tabs">
+    <a href="/">Jobs</a>
+    <a href="/general" class="active">General</a>
+    <a href="/settings">Settings</a>
+  </nav>
+</header>
+
+<main>
+  <section class="panel">
+    <h2>How this works</h2>
+    <p class="hint">
+      For schoolwork that is not an Edpuzzle video, an agent reads Google Classroom through
+      telerouter, gets the PDF or finds the required book, solves it and hands it in over the
+      Rubikon MCP (<code>submit_homework</code>). Rubikon's model then reviews the submission and
+      sends problems back to the agent until it reads like a human student's work. When it passes,
+      the submission stays here — you fetch the finished homework, upload the file, and mark it
+      finished. Nothing is handed in behind your back.
+    </p>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2 style="margin:0">Due on Classroom</h2>
+      <button class="small" id="loadClassroom" type="button">Refresh</button>
+      <label class="hint"><input id="includeDone" type="checkbox"> include turned in</label>
+    </div>
+    <p class="hint" id="classroomState" style="margin-top:10px">Not loaded yet.</p>
+    <div id="classroom"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row">
+      <h2 style="margin:0">Homework</h2>
+      <span class="hint" id="hwCount"></span>
+    </div>
+    <div class="hw-list" id="hwList" style="margin-top:12px">
+      <p class="hint">Nothing submitted yet.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">Rubikon — the agent solves, the model checks, you hand in.</footer>
+<script src="/static/general.js"></script>
+</body>
+</html>

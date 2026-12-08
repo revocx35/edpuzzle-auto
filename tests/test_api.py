@@ -1,43 +1,25 @@
 """HTTP surface: settings masking, URL validation, agent auth, MCP mount."""
 from __future__ import annotations
 
-import os
-import sys
-import tempfile
-
-# Configure the app before importing it: the store path and the fixed token.
-_TMP = tempfile.mkdtemp(prefix="ea-test-")
-os.environ.setdefault("DB_PATH", os.path.join(_TMP, "app.db"))
-os.environ.setdefault("SHOT_DIR", os.path.join(_TMP, "shots"))
-os.environ["API_TOKEN"] = "test-token"
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
-from app.main import app  # noqa: E402
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as c:
-        yield c
+import json
 
 
 def test_status_and_ping(client):
-    assert client.get("/api/ping").json() == {"ok": True, "app": "edpuzzle-auto"}
+    assert client.get("/api/ping").json() == {"ok": True, "app": "rubikon"}
     status = client.get("/api/status").json()
     assert status["ok"] is True
     assert "model_configured" in status
     assert status["extension_version"]
+    assert "homework" in status
+    assert status["classroom_configured"] is False
 
 
 def test_ui_pages_render(client):
-    for path in ("/", "/settings"):
+    for path in ("/", "/settings", "/general"):
         res = client.get(path)
         assert res.status_code == 200
-        assert "Edpuzzle Auto" in res.text
+        assert "Rubikon" in res.text
+    assert "General" in client.get("/").text
 
 
 def test_job_creation_rejects_non_assignment_links(client):
@@ -68,11 +50,14 @@ def test_settings_round_trip_masks_the_key(client):
 def test_agent_endpoints_need_the_bearer_token(client):
     assert client.post("/agent/solve", json={"url": "https://edpuzzle.com/assignments/a/watch"}).status_code == 401
     assert client.get("/agent/jobs/nope").status_code == 401
+    assert client.post("/agent/homework", json={"title": "x", "submission": "y"}).status_code == 401
+    assert client.get("/agent/homework").status_code == 401
     assert client.get("/mcp/").status_code in (401, 405)
 
     bad = {"Authorization": "Bearer wrong"}
     assert client.post("/agent/solve", json={"url": "https://edpuzzle.com/assignments/a/watch"},
                        headers=bad).status_code == 401
+    assert client.get("/agent/homework", headers=bad).status_code == 401
 
 
 def test_mcp_endpoint_accepts_the_token(client):

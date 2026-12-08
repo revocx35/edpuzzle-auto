@@ -2,16 +2,24 @@
 
 ## Goal
 
-Take an Edpuzzle assignment link and finish the assignment inside a real Firefox that is
-signed in as the user: answer every question with a model, press Submit/Continue/Finish,
-report progress to a web UI and to an MCP agent.
+Rubikon has two shapes of work behind one UI and one MCP endpoint.
+
+1. **Edpuzzle.** Take an assignment link and finish it inside a real Firefox that is signed
+   in as the user: answer every question with a model, press Submit/Continue/Finish, report
+   progress to the web UI and to an MCP agent.
+2. **General homework.** Be the hand-in desk for everything else: an agent reads Google
+   Classroom, solves the work and submits it; Rubikon's model reviews the submission for
+   human-likeness and completeness; the agent revises until the review passes; the user
+   uploads the finished file; the entry is marked finished.
 
 ## Hard rules
 
 1. **One browser, one job.** The Firefox instance is shared state; the worker runs jobs
    strictly in order and the API refuses live navigation while a job owns the browser.
+   Homework never touches the browser, so it is not queued.
 2. **The model key stays in the app.** It lives in `/data/app.db`, is used only by
-   `app/llm.py`, and is never injected into the page, logged or returned unmasked.
+   `app/llm.py` and `app/review.py`, and is never injected into the page, logged or returned
+   unmasked. The same holds for the telerouter token.
 3. **Agent endpoints are token-gated.** `/mcp` and `/agent/*` require a bearer token even
    when the site sits behind SSO, because agents cannot complete an SSO flow.
 4. **Never guess a button.** Every synthetic click is classified by whole-label match
@@ -19,6 +27,9 @@ report progress to a web UI and to an MCP agent.
    question card. "Rewatch", nav links and anything else is unreachable.
 5. **Bounded actions.** One Submit per question, at most `retries_per_question` retries,
    a per-question action cap, a per-job deadline, and a stop-with-a-reason path.
+6. **A submission is not finished until the file is uploaded.** `ready` means "the review
+   passed, the submission stays"; `finished` needs a stored file. Nothing marks itself
+   handed in.
 
 ## Processes (one container)
 
@@ -35,6 +46,7 @@ Supervisor keeps all five alive; `docker compose logs` shows them line by line.
 ## Data flow
 
 ```
+Edpuzzle
 UI / MCP ──POST /api/jobs | solve_edpuzzle──► Store (SQLite, state=queued)
                                               │
                                     Runner thread (FIFO)
@@ -48,6 +60,17 @@ UI / MCP ──POST /api/jobs | solve_edpuzzle──► Store (SQLite, state=que
                                     Solver state machine ──► LLM (app/llm.py)
                                               │
                                    Store: events + progress + screenshot
+```
+
+```
+General
+Agent ──classroom_overview──► telerouter MCP ──► Google Classroom (read-only pages)
+Agent ──submit_homework / revise_homework──► homework service
+                                              │
+                                     Review (app/review.py) ──► LLM
+                                              │
+                           pass ──► ready ──► user upload (/data/uploads) ──► finished
+                           fail ──► revise ──► back to the agent
 ```
 
 ## Why these choices
@@ -83,6 +106,19 @@ frames cannot be captured and `tabs.captureVisibleTab` does not exist outside an
 The prompt therefore carries the question, the options and the video title. This is a
 deliberate trade: a frame pipeline would need a screenshot channel from VNC into the model.
 
+**General homework is text, not a browser run.** Classroom hands out PDFs and textbook
+questions; an agent already reads those well. Rubikon's value is the *review gate* and the
+record, so the state machine lives on the server and the browser stays free for Edpuzzle.
+
+**The review is a separate prompt and a separate budget.** `review_max_tokens` keeps the
+checker from rambling, `review_min_score` sets the bar, and `max_revisions` (default 6)
+stops an agent from looping forever. A listed blocking problem always outranks a lenient
+"pass" headline, and a clean review under the threshold still revises.
+
+**Upload and finish are two steps.** Upload stores the file and sets `uploaded`; only
+`finish` sets `finished` and stamps `finished_at`. That way an upload can be replaced before
+the entry is closed out.
+
 ## Job state machine
 
 ```
@@ -105,6 +141,21 @@ answer  ── click option / type text ──►  submit  ── click Submit o
 Then `current` clears, the next question becomes visible when the video resumes, and after
 the last one `finishIfReady` presses Finish exactly once.
 
+## Homework state machine
+
+```
+submitted ─► reviewing ─┬─► revise ──(revise_homework)──► reviewing
+                        └─► ready ──(upload)──► uploaded ──(finish)──► finished
+either non-terminal ──(cancel)──► cancelled
+```
+
+- `submitted` also appears when no model is configured: the work is stored and the review
+  is skipped with a warning, so nothing is lost.
+- A provider error leaves the entry in `submitted` (or back in `revise`/`ready`) with an
+  error event.
+- Upload is accepted only in `ready`/`uploaded`; finish needs a stored file.
+- Every transition writes a row in `homework_events`, which the UI and MCP both read.
+
 ## Security model
 
 - SSO (authentik forward auth) in front of the UI and API; `/mcp` and `/agent/*` bypass SSO
@@ -112,8 +163,12 @@ the last one `finishIfReady` presses Finish exactly once.
   rotatable by clearing the row or setting `API_TOKEN`.
 - The Google session lives only in the container volume. Anyone who reaches the UI or the
   live view controls that session — keep both behind SSO and HTTPS.
-- The app never stores Edpuzzle credentials; it reuses the browser's cookies.
-- No telemetry, no outbound calls except the configured model endpoint and Edpuzzle itself.
+- The app never stores Edpuzzle or Classroom credentials; it reuses the browser cookies and
+  a telerouter bearer token.
+- Uploads are capped at 25 MB, extension-allowlisted (PDF, image, text, Office), stored
+  under a generated name and served back by id — never by a client-supplied path.
+- No telemetry, no outbound calls except the configured model endpoint, telerouter (when
+  configured) and Edpuzzle itself.
 
 ## Failure modes
 
@@ -122,18 +177,24 @@ the last one `finishIfReady` presses Finish exactly once.
 | Profile lost the Google session | job fails with `sign-in required`; live view lets you fix it |
 | Extension missing from the profile | the app still drives the page through the bridge |
 | API question list unavailable | degrades to DOM detection, logs a warning |
-| Model 401/429/timeout | job fails with the provider's message |
+| Model 401/429/timeout | Edpuzzle job fails with the provider's message; homework keeps the submission with an error event |
 | Submit never enables | bounded wait, then stop with a reason on that question |
 | Finish pressed but still on screen | fails after 8 s and asks for a manual submit |
 | Container restart mid-job | todos marked failed at boot (`requeue_running`) |
 | Two links at once | queued; the worker takes them in order |
+| telerouter unreachable | the Classroom panel says so; the rest of General works |
+| telerouter token rejected | 401 surfaced in the panel, never echoed into the page |
+| Review loops past the cap | warning event; the entry stays `revise` until finished/cancelled |
 
 ## Tests
 
 - `tests/test_core.py` — URL validation, model JSON coercion and option matching, store
-  lifecycle, and the solver against a scripted `FakePage`: select → submit → correct →
-  continue → finish, plus a wrong-answer retry and the login-wall stop.
-- `tests/test_api.py` — pages render, bad links rejected, settings masking, agent 401s and
-  the MCP mount.
-- No browser is needed: `Driver` and `FakePage` share one small contract
-  (`navigate`, `poll`, `call`, `play`, `video_state`, `login_wall`).
+  lifecycle, and the solver against a scripted `FakePage`.
+- `tests/test_api.py` — pages render, bad links rejected, settings masking, agent 401s, MCP
+  mount.
+- `tests/test_general.py` — review parsing, the full homework state machine, upload/finish
+  ordering, API round trip, and the telerouter bridge against a fake HTTP transport.
+- `tests/conftest.py` — one temp DB/token and one app client for the whole run.
+- No browser and no network: `Driver` and `FakePage` share one small contract (`navigate`,
+  `poll`, `call`, `play`, `video_state`, `login_wall`), and both the model and telerouter
+  are faked.

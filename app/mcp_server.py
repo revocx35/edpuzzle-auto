@@ -1,7 +1,7 @@
-"""MCP server: an AI agent can queue an Edpuzzle link and watch the job.
+"""MCP server: an agent drives Edpuzzle runs and general homework through Rubikon.
 
 Mounted at /mcp (streamable HTTP). Every request needs
-`Authorization: Bearer <token>` — the token is in Settings, or API_TOKEN.
+`Authorization: Bearer *** — the token is in Settings, or API_TOKEN.
 """
 from __future__ import annotations
 
@@ -10,14 +10,23 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from . import classroom
+from . import homework as homework_mod
 from . import llm as llm_mod
 from . import urls
 
 INSTRUCTIONS = (
-    "Edpuzzle Auto drives a real Firefox session that is signed in to Edpuzzle. "
-    "Call solve_edpuzzle with an assignment link; the app opens it, answers every "
-    "question with the configured model, presses Submit/Continue and finishes the "
-    "assignment. Poll job_status until state is succeeded or failed."
+    "Rubikon drives a real Firefox session that is signed in to Edpuzzle, and it is the "
+    "hand-in desk for other schoolwork. For an Edpuzzle assignment call solve_edpuzzle and "
+    "poll job_status until it is succeeded or failed.\n\n"
+    "For any other homework: read the task (the classroom_overview tool proxies telerouter's "
+    "Google Classroom if configured, otherwise use your own Classroom access), solve it, then "
+    "call submit_homework with the title, the teacher's instructions and the full submission "
+    "text. Rubikon's own model reviews the submission for human-likeness and completeness. "
+    "Poll homework_status: state 'revise' carries review problems — call revise_homework with "
+    "the corrected full text and check again; state 'ready' means the review passed and the "
+    "submission stays. After the user uploads the finished file, call finish_homework. "
+    "Never claim the work is handed in before the job/homework is finished."
 )
 
 
@@ -41,7 +50,7 @@ def _job_view(job: dict, events: list[dict] | None = None) -> dict[str, Any]:
 
 def build(store, runner) -> FastMCP:
     mcp = FastMCP(
-        "edpuzzle-auto",
+        "rubikon",
         instructions=INSTRUCTIONS,
         stateless_http=True,
         json_response=True,
@@ -80,6 +89,97 @@ def build(store, runner) -> FastMCP:
         """Cancel a queued or running job."""
         return {"ok": runner.cancel(job_id)}
 
+    # -------------------------------------------------------------- general
+    @mcp.tool()
+    def classroom_overview(days: int = 14, past_days: int = 7, include_done: bool = False) -> dict:
+        """Due Google Classroom homework through telerouter (pages of Classroom's own text).
+
+        Use it to pick work; read one assignment in full with telerouter's
+        classroom_get_coursework/classroom_read_attachment tools.
+        """
+        cfg = store.config()
+        try:
+            data = classroom.overview(cfg, days=days, past_days=past_days,
+                                      include_done=include_done)
+        except classroom.ClassroomError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, **data}
+
+    @mcp.tool()
+    def submit_homework(title: str, submission: str, instructions: str = "", subject: str = "",
+                        course: str = "", course_id: str = "", coursework_id: str = "",
+                        page_url: str = "", due_at: str = "",
+                        sources: list[str] | None = None) -> dict:
+        """Hand in a solved non-Edpuzzle homework and let Rubikon review it.
+
+        submission is the full text the student would hand in. The review runs
+        immediately; the returned homework has state 'ready' (passed, submission
+        stays) or 'revise' (fix the listed problems and call revise_homework).
+        """
+        try:
+            homework = homework_mod.submit(
+                store, title=title, submission=submission, instructions=instructions,
+                subject=subject, course=course, course_id=course_id,
+                coursework_id=coursework_id, page_url=page_url, due_at=due_at,
+                sources=sources or [],
+            )
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
+    def revise_homework(homework_id: str, submission: str, sources: list[str] | None = None,
+                        note: str = "") -> dict:
+        """Replace the submission text with a revision and review it again."""
+        try:
+            homework = homework_mod.revise(store, homework_id, submission,
+                                           sources=sources, note=note)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
+    def review_homework(homework_id: str) -> dict:
+        """Run another review pass on the stored submission."""
+        try:
+            homework = homework_mod.review_now(store, homework_id)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
+    def homework_status(homework_id: str) -> dict:
+        """State, review verdict, problems and recent events of one homework entry."""
+        homework = store.homework(homework_id)
+        if not homework:
+            return {"ok": False, "error": "no such homework"}
+        return {"ok": True, "homework": homework_mod.view(
+            store, homework, store.homework_events(homework_id, limit=60))}
+
+    @mcp.tool()
+    def list_homework(limit: int = 10) -> dict:
+        """Recent general homework, newest first."""
+        rows = store.homeworks(limit=max(1, min(int(limit or 10), 50)))
+        return {"ok": True, "homework": [homework_mod.view(store, h) for h in rows]}
+
+    @mcp.tool()
+    def finish_homework(homework_id: str) -> dict:
+        """Mark a reviewed homework finished (the user has uploaded the finished file)."""
+        try:
+            homework = homework_mod.mark_finished(store, homework_id)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
+    def cancel_homework(homework_id: str) -> dict:
+        """Cancel a general homework entry."""
+        try:
+            homework = homework_mod.cancel(store, homework_id)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
     @mcp.tool()
     def app_status() -> dict:
         """Whether the browser is reachable, whether a model key is set, and what is running."""
@@ -89,14 +189,21 @@ def build(store, runner) -> FastMCP:
             "ok": True,
             "model_configured": llm.configured(),
             "model": cfg.get("llm_model", ""),
+            "classroom_configured": classroom.configured(cfg),
             "busy": runner.busy,
             "current_job": runner.current_job_id,
             "message": runner.current_message,
             "queued": sum(1 for j in store.jobs(limit=50) if j["state"] == "queued"),
+            "homework": store.homework_counts(),
         }
 
     return mcp
 
 
+TOOLS = ["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "classroom_overview",
+         "submit_homework", "revise_homework", "review_homework", "homework_status",
+         "list_homework", "finish_homework", "cancel_homework", "app_status"]
+
+
 def describe_tools() -> str:
-    return json.dumps(["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "app_status"])
+    return json.dumps(TOOLS)

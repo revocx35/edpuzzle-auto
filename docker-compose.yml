@@ -1,8 +1,8 @@
 services:
   app:
     build: .
-    image: edpuzzle-auto:1.1.0
-    container_name: edpuzzle-auto
+    image: rubikon:2.0.0
+    container_name: rubikon
     restart: unless-stopped
     ports:
       - "8080:8080"

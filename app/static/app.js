@@ -1,4 +1,4 @@
-/* Edpuzzle Auto — jobs page. Vanilla JS, one poll loop, no build step. */
+/* Rubikon — jobs page. Vanilla JS, one poll loop, no build step. */
 const $ = (id) => document.getElementById(id);
 
 const state = {

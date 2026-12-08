@@ -3,20 +3,21 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Edpuzzle Auto — Settings</title>
+<title>Rubikon — Settings</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <div class="mark">EA</div>
+    <div class="mark">RB</div>
     <div>
-      <h1>Edpuzzle Auto</h1>
+      <h1>Rubikon</h1>
       <small>settings</small>
     </div>
   </div>
   <nav class="tabs">
     <a href="/">Jobs</a>
+    <a href="/general">General</a>
     <a href="/settings" class="active">Settings</a>
   </nav>
 </header>
@@ -72,10 +73,56 @@
   </section>
 
   <section class="panel">
+    <h2>Homework review</h2>
+    <p class="hint" style="margin-bottom:14px">
+      The General tab hands every submission to this model first. It must look like a human
+      student wrote it and must fulfil the instructions; anything else goes back to the agent
+      with the listed problems. Nothing is marked ready below the score you set here.
+    </p>
+    <div class="split">
+      <label class="field">
+        <span>Minimum score to pass</span>
+        <input id="reviewMinScore" type="number" min="0" max="100" step="1">
+      </label>
+      <label class="field">
+        <span>Revision cap (warn after)</span>
+        <input id="maxRevisions" type="number" min="1" max="20" step="1">
+      </label>
+      <label class="field">
+        <span>Review reply budget (tokens)</span>
+        <input id="reviewMaxTokens" type="number" min="128" max="4000" step="32">
+      </label>
+    </div>
+    <p class="hint" style="margin-top:12px">Saved with the Save button above.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Google Classroom (telerouter)</h2>
+    <p class="hint" style="margin-bottom:12px">
+      Optional. telerouter's MCP server exposes the Classroom account; Rubikon only reads the
+      due-work overview with a bearer token. Leave the URL empty to hide the overview.
+    </p>
+    <div class="split">
+      <label class="field">
+        <span>telerouter MCP URL</span>
+        <input id="telerouterUrl" type="text" placeholder="http://telerouter-host:47801/mcp" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>telerouter token</span>
+        <input id="telerouterToken" type="password" spellcheck="false">
+        <small class="hint" id="telerouterState">no token stored</small>
+      </label>
+    </div>
+  </section>
+
+  <section class="panel">
     <h2>Agent access (MCP)</h2>
     <p class="hint" style="margin-bottom:12px">
-      Point an AI agent at this server. It exposes <code>solve_edpuzzle</code>, <code>job_status</code>,
-      <code>list_jobs</code>, <code>cancel_job</code> and <code>app_status</code>.
+      Point an AI agent at this server. Edpuzzle: <code>solve_edpuzzle</code>, <code>job_status</code>,
+      <code>list_jobs</code>, <code>cancel_job</code>. General homework: <code>submit_homework</code>,
+      <code>homework_status</code>, <code>revise_homework</code>, <code>review_homework</code>,
+      <code>list_homework</code>, <code>finish_homework</code>, <code>cancel_homework</code>,
+      <code>classroom_overview</code>. Plus <code>app_status</code>.
       Every request needs the bearer token below.
     </p>
     <div class="split">
@@ -117,7 +164,7 @@
     </div>
   </section>
 
-  <footer class="foot" id="about">Edpuzzle Auto</footer>
+  <footer class="foot" id="about">Rubikon</footer>
 </main>
 <script src="/static/settings.js"></script>
 </body>

@@ -1,6 +1,7 @@
-# AGENTS.md — working on Edpuzzle Auto
+# AGENTS.md — working on Rubikon
 
-Guidance for AI coding agents (and humans) changing this repo.
+Guidance for AI coding agents (and humans) changing this repo. Rubikon is the renamed
+Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 ## Non-negotiable rules
 
@@ -14,9 +15,15 @@ Guidance for AI coding agents (and humans) changing this repo.
    `document.querySelector(...).click()` in Python. New labels go into
    `jsvendor/shared.js` (`classifyAction` / `classifyFinish`) as whole-string matches.
 4. **Bounded automation.** A new step needs a cap (actions per question, wall clock, retry
-   count) and a stop-with-message path. Never let a loop run unbounded on a page.
+   count) and a stop-with-message path. Never let a loop run unbounded on a page. The
+   homework review loop is bounded by `max_revisions`.
 5. **No secrets, hosts or paths in the repo.** The image installs nothing outside the
-   Dockerfile; the app reads only `DB_PATH`, `SHOT_DIR`, `API_TOKEN`, `LOG_LEVEL`.
+   Dockerfile; the app reads only `DB_PATH`, `SHOT_DIR`, `UPLOAD_DIR`, `API_TOKEN`,
+   `LOG_LEVEL`.
+6. **Homework is never finished without a file.** `ready` only means the review passed;
+   upload and finish are separate transitions and must stay so.
+7. **The review stays a separate prompt.** Its threshold, token budget and revision cap are
+   config, not constants in the flow. A blocking problem always beats a "pass" headline.
 
 ## Layout
 
@@ -30,6 +37,9 @@ Guidance for AI coding agents (and humans) changing this repo.
   `bridge.js` is ours and may change freely.
 - `app/quiz.py` — page-context fetch of Edpuzzle's API. Any new endpoint guess goes here,
   with a fallback, never as the only path.
+- `app/homework.py` — the General state machine (submit → review → revise/ready → upload →
+  finished). `app/review.py` is the review prompt and verdict parser; `app/classroom.py` is
+  the read-only telerouter bridge. Keep all three free of DOM knowledge.
 - `app/api.py` / `app/mcp_server.py` — HTTP and MCP surfaces. Both must return
   `{ok: false, error}` rather than raising for user errors.
 - `app/store.py` — SQLite. `update_job` whitelists columns on purpose; keep it that way.
@@ -40,21 +50,26 @@ Guidance for AI coding agents (and humans) changing this repo.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 22 tests, no browser needed
+.venv/bin/python -m pytest tests -q     # 43 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```
 
 Run the tests before every commit. A change to `solver.py` needs a `FakePage` scenario; a
-change to `driver.py` needs a live run on a real assignment.
+change to `driver.py` needs a live run on a real assignment. Homework tests fake the model
+and telerouter — do not add live Classroom calls to the suite.
 
 ## Conventions
 
 - Plain Python 3.11+ (the image has 3.13), FastAPI, no ORM, no build step for the UI.
 - Two-space indent in HTML/CSS/JS, four in Python; double quotes in Python.
 - UI text is plain English, sentence case; numeric ids in `mono`.
-- Jobs are the unit of truth: every user-visible step must also be a store event, so the UI
-  and `job_status` show the same story.
+- Jobs are the unit of truth for Edpuzzle; homework entries are the unit of truth for
+  General. Every user-visible step must also be a store event, so the UI and the MCP show
+  the same story.
+- The General tab is agent-first: the agent submits and revises, the user only uploads and
+  finishes. Keep both the REST and MCP surfaces in step with `app/homework.py`.
+- The UI palette is red (`--brand-a/b/c`); new components take those tokens, not a new hue.
 
 ## Domain notes that save time
 

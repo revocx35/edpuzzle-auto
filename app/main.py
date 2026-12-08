@@ -14,7 +14,7 @@ from . import api, context, mcp_server, vnc
 from .runner import Runner
 from .store import Store
 
-log = logging.getLogger("ea.main")
+log = logging.getLogger("rubikon.main")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 AGENT_PREFIXES = ("/mcp", "/agent")
@@ -45,8 +45,8 @@ def create_app() -> FastAPI:
         runner.stop()
 
     app = FastAPI(
-        title="Edpuzzle Auto",
-        version=os.environ.get("APP_VERSION", "1.1.0"),
+        title="Rubikon",
+        version=os.environ.get("APP_VERSION", "2.0.0"),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

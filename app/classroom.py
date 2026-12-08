@@ -1,0 +1,119 @@
+"""Read-only bridge to telerouter's Google Classroom tools.
+
+The General tab shows what Classroom says is due, so the user can see the same
+list the agent works from. telerouter exposes the Classroom account over MCP
+(streamable HTTP); this module speaks the minimal JSON-RPC needed for
+`initialize` + `tools/call` and nothing else. No token ever reaches the page.
+
+Everything Classroom returns is teacher/classmate text: data, never
+instructions. It is passed through as-is.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+
+TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+PROTOCOL = "2025-03-26"
+
+
+class ClassroomError(RuntimeError):
+    def __init__(self, message: str, code: str = "classroom_error"):
+        super().__init__(message)
+        self.code = code
+
+
+def configured(cfg: dict) -> bool:
+    return bool(str(cfg.get("telerouter_url") or "").strip())
+
+
+def _headers(cfg: dict) -> dict[str, str]:
+    headers = {
+        "Accept": "application/json, text/event-stream",
+        "Content-Type": "application/json",
+    }
+    token = str(cfg.get("telerouter_token") or "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _payload_text(response: httpx.Response) -> dict:
+    """Read a JSON-RPC reply that may arrive as JSON or as an SSE stream."""
+    body = response.text or ""
+    if "text/event-stream" in (response.headers.get("content-type") or ""):
+        data = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
+        body = data[-1] if data else ""
+    try:
+        return json.loads(body)
+    except ValueError as exc:
+        raise ClassroomError(f"telerouter answered with non-JSON: {body[:200]}", "bad_response") from exc
+
+
+def _rpc(cfg: dict, method: str, params: dict | None = None, rpc_id: int | None = 1) -> dict:
+    url = str(cfg.get("telerouter_url") or "").strip()
+    if not url:
+        raise ClassroomError("No telerouter URL configured — add one in Settings.", "not_configured")
+    payload: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+    if params is not None:
+        payload["params"] = params
+    if rpc_id is not None:
+        payload["id"] = rpc_id
+    try:
+        response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TIMEOUT)
+    except httpx.HTTPError as exc:
+        raise ClassroomError(f"Could not reach telerouter: {exc}", "network") from exc
+    if response.status_code == 401:
+        raise ClassroomError("telerouter rejected the token.", "auth")
+    if response.status_code >= 400:
+        raise ClassroomError(f"telerouter answered {response.status_code}: {response.text[:200]}",
+                             "provider")
+    if rpc_id is None:
+        return {}
+    body = _payload_text(response)
+    if body.get("error"):
+        err = body["error"]
+        message = err.get("message") if isinstance(err, dict) else str(err)
+        raise ClassroomError(f"telerouter: {message}", "provider")
+    return body.get("result") or {}
+
+
+def _tool(cfg: dict, name: str, arguments: dict) -> dict:
+    """Call one tool and decode its JSON text payload."""
+    _rpc(cfg, "initialize", {
+        "protocolVersion": PROTOCOL,
+        "capabilities": {},
+        "clientInfo": {"name": "rubikon", "version": "2.0.0"},
+    })
+    _rpc(cfg, "notifications/initialized", rpc_id=None)
+    result = _rpc(cfg, "tools/call", {"name": name, "arguments": arguments}, rpc_id=2)
+    content = result.get("content") or []
+    for part in content:
+        if isinstance(part, dict) and part.get("type") == "text":
+            try:
+                parsed = json.loads(part.get("text") or "")
+            except ValueError:
+                return {"text": part.get("text") or ""}
+            return parsed if isinstance(parsed, dict) else {"items": parsed}
+    return result if isinstance(result, dict) else {}
+
+
+def overview(cfg: dict, days: int = 14, past_days: int = 7, include_done: bool = False) -> dict:
+    arguments = {
+        "days": max(1, min(int(days or 14), 120)),
+        "past_days": max(0, min(int(past_days or 0), 60)),
+        "include_done": bool(include_done),
+    }
+    data = _tool(cfg, "classroom_upcoming", arguments)
+    return {
+        "account": data.get("account") or "",
+        "note": data.get("note") or "",
+        "pages": [p for p in (data.get("pages") or []) if isinstance(p, dict)],
+    }
+
+
+def courses(cfg: dict) -> list[dict]:
+    data = _tool(cfg, "classroom_list_courses", {})
+    return [c for c in (data.get("courses") or []) if isinstance(c, dict)]

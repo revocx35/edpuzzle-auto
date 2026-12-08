@@ -11,7 +11,7 @@ FIXTURE_HTML = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Rehearsal assignment — Edpuzzle Auto self-test</title>
+  <title>Rehearsal assignment — Rubikon self-test</title>
   <style>
     body { margin: 0; font: 15px/1.5 -apple-system, Segoe UI, Roboto, sans-serif;
            background: #0b0f14; color: #e8eef7; }

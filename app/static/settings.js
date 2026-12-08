@@ -24,6 +24,15 @@ function load(data) {
   $("model").value = data.llm_model || "";
   $("maxTokens").value = data.max_tokens || 700;
   $("maxMinutes").value = data.max_minutes || 45;
+  $("reviewMinScore").value = data.review_min_score == null ? 78 : data.review_min_score;
+  $("maxRevisions").value = data.max_revisions || 6;
+  $("reviewMaxTokens").value = data.review_max_tokens || 900;
+  $("telerouterUrl").value = data.telerouter_url || "";
+  $("telerouterToken").value = "";
+  $("telerouterToken").placeholder = data.telerouter_token_set ? data.telerouter_token_masked : "token";
+  $("telerouterState").textContent = data.telerouter_token_set
+    ? "stored — leave blank to keep it"
+    : "no token stored";
   $("apiKey").value = "";
   $("apiKey").placeholder = data.llm_api_key_set ? data.llm_api_key_masked : "sk-…";
   $("keyState").textContent = data.llm_api_key_set
@@ -34,14 +43,14 @@ function load(data) {
   $("mcpUrl").value = origin + (data.mcp_url || "/mcp/");
   $("snippet").textContent = JSON.stringify({
     mcpServers: {
-      "edpuzzle-auto": {
+      "rubikon": {
         type: "http",
         url: origin + (data.mcp_url || "/mcp/"),
         headers: { Authorization: "Bearer " + (data.api_token || "<token>") },
       },
     },
   }, null, 2);
-  $("about").textContent = `Edpuzzle Auto · extension ${data.extension_version || "?"} · ` +
+  $("about").textContent = `Rubikon · extension ${data.extension_version || "?"} · ` +
     (data.model_configured ? "model ready" : "model not configured");
 }
 
@@ -61,9 +70,15 @@ $("settings").addEventListener("submit", async (ev) => {
     llm_model: $("model").value.trim(),
     max_tokens: Number($("maxTokens").value),
     max_minutes: Number($("maxMinutes").value),
+    review_min_score: Number($("reviewMinScore").value),
+    max_revisions: Number($("maxRevisions").value),
+    review_max_tokens: Number($("reviewMaxTokens").value),
+    telerouter_url: $("telerouterUrl").value.trim(),
   };
   const key = $("apiKey").value.trim();
   if (key && key !== MASK) payload.llm_api_key = key;
+  const trToken = $("telerouterToken").value.trim();
+  if (trToken && trToken !== MASK) payload.telerouter_token = trToken;
   try {
     const data = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
     load(data);

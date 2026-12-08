@@ -1,29 +1,33 @@
-# Edpuzzle Auto
+# Rubikon
 
-A docker-compose appliance that runs a real Firefox signed in to Edpuzzle, solves an
-assignment link you give it, and submits the answers — with a web UI, a live view of the
-browser, and an MCP server so an AI agent can hand it links.
+A docker-compose appliance for schoolwork. It runs a real Firefox signed in to Edpuzzle
+and finishes an assignment link you give it — and it is the hand-in desk for every other
+homework: an agent reads Google Classroom, solves the work, hands it in over MCP, and
+Rubikon's model checks the submission until it reads like a human student's work before
+you upload the finished file.
 
 ```
-you / agent ──► web UI or MCP ──► job queue ──► Firefox (persistent profile)
-                                                  │  Edpuzzle extension: detect + auto-submit
-                                                  ▼
-                                              assignment finished
+Edpuzzle:  you / agent ──► web UI or MCP ──► job queue ──► Firefox (persistent profile)
+                                                             │ extension: detect + auto-submit
+                                                             ▼ assignment finished
+
+General:   agent ──► submit_homework ──► AI review ──► revise? ──► ready ──► you upload ──► finished
 ```
 
 - **Real browser, real session.** One persistent Firefox profile in a volume; you sign in to
   Edpuzzle with Google once, and every run reuses that session.
 - **Live view.** The UI embeds the container's screen (noVNC), so you can watch it run, or
   take over to sign in / handle a captcha.
-- **MCP server.** `solve_edpuzzle(url)` + `job_status(id)` + `list_jobs` + `cancel_job` +
-  `app_status`, over streamable HTTP with a bearer token.
-- **Jobs are queued**, one at a time, because there is one browser.
+- **General homework.** Classroom overview, submission review, revision loop, upload and a
+  finished state — no browser involved.
+- **MCP server.** Edpuzzle and homework tools over streamable HTTP with a bearer token.
+- **Jobs are queued**, one at a time, because there is one browser. Homework is not queued.
 
 > It submits graded work under your own account. Use it only where that is allowed.
 
 ---
 
-## How a run works
+## How an Edpuzzle run works
 
 1. You paste a link: `https://edpuzzle.com/assignments/<id>/watch`.
 2. The worker opens it in the kiosk Firefox, waits for the player.
@@ -39,11 +43,29 @@ If anything is unexpected it stops on that question and says why in the panel in
 guessing. The guards are the same ones the extension uses: whole-label button matching
 (never "Rewatch"), scoped to the question card, one submit per question, bounded actions.
 
+## How general homework works
+
+1. An agent reads Google Classroom through telerouter (`classroom_overview` proxies the
+   due-work list), gets the PDF or finds the required book, and solves the questions.
+2. It calls `submit_homework` with the title, the teacher's instructions, the sources and
+   the full submission text. Rubikon's model reviews it immediately for human-likeness and
+   completeness and stores every finding.
+3. A failing review sets `revise`; the agent calls `revise_homework` with corrected text and
+   the review runs again. A passing review sets `ready` — the submission stays.
+4. **You** open General, fetch the finished homework, upload the file and press **Mark
+   finished**. Upload and finish are separate, so an unfinished draft never looks handed in.
+5. `finish_homework` (or the button) ends the entry.
+
+The review is deliberately strict: machine-sounding prose, missed sub-questions, wrong
+format, invented facts and missing working all count as problems. The minimum score and the
+revision cap are in Settings.
+
 ## Requirements
 
 - Docker + compose v2 on a Linux host with ~1.5 GB RAM free (Firefox + Xvfb).
-- An API key for an OpenAI-compatible or Anthropic vision-capable-or-not model.
+- An API key for an OpenAI-compatible or Anthropic model — used both to answer and to review.
 - An Edpuzzle account that can open the assignment (student session).
+- Optional: telerouter with the Classroom feature, for the due-work overview.
 
 ## Install
 
@@ -59,10 +81,15 @@ Open `http://<host>:8080`.
 ### First run
 
 1. **Settings → Model**: pick the provider, paste the base URL, model and API key, save,
-   then **Test connection**. Without a key every job fails with a clear message.
-2. **Jobs → Open the Edpuzzle login**, then use the live view to sign in with Google.
+   then **Test connection**. Without a key every job fails with a clear message and every
+   review is skipped.
+2. **Settings → Homework review**: set the pass threshold and revision cap if the defaults
+   (78, 6) do not suit you.
+3. **Settings → Google Classroom**: paste telerouter's MCP URL and token to show the due list
+   on the General tab. Optional.
+4. **Jobs → Open the Edpuzzle login**, then use the live view to sign in with Google.
    The container's profile keeps that session across restarts.
-3. Paste an assignment link and press **Solve it**.
+5. Paste an assignment link and press **Solve it** — or hand a homework in over MCP.
 
 ### Behind a reverse proxy
 
@@ -80,9 +107,9 @@ The endpoint is `https://<host>/mcp/` using the streamable-HTTP transport.
 ```json
 {
   "mcpServers": {
-    "edpuzzle-auto": {
+    "rubikon": {
       "type": "http",
-      "url": "https://solver.example.com/mcp/",
+      "url": "https://rubikon.example.com/mcp/",
       "headers": { "Authorization": "Bearer <token from Settings>" }
     }
   }
@@ -95,12 +122,22 @@ Tools:
 | --- | --- | --- |
 | `solve_edpuzzle` | `url`, `label?` | `{ok, job_id, state}` |
 | `job_status` | `job_id` | state, message, progress, recent events |
-| `list_jobs` | `limit?` | recent jobs, newest first |
+| `list_jobs` | `limit?` | recent Edpuzzle jobs, newest first |
 | `cancel_job` | `job_id` | `{ok}` |
-| `app_status` | — | model configured, busy, current job, queue depth |
+| `classroom_overview` | `days?`, `past_days?`, `include_done?` | Classroom's due pages through telerouter |
+| `submit_homework` | `title`, `submission`, `instructions?`, `subject?`, `course?`, `course_id?`, `coursework_id?`, `page_url?`, `due_at?`, `sources?` | homework with state `ready` or `revise` |
+| `homework_status` | `homework_id` | state, verdict, problems, events |
+| `revise_homework` | `homework_id`, `submission`, `sources?`, `note?` | homework after the new review |
+| `review_homework` | `homework_id` | run another review pass |
+| `list_homework` | `limit?` | recent homework, newest first |
+| `finish_homework` | `homework_id` | `{ok}` after the upload |
+| `cancel_homework` | `homework_id` | `{ok}` |
+| `app_status` | — | model configured, classroom configured, busy, queue depth |
 
-REST fallback for agents without MCP: `POST /agent/solve {"url": "…"}` and
-`GET /agent/jobs/<id>`, same Bearer token.
+REST fallback for agents without MCP (same Bearer token): `POST /agent/solve`,
+`GET /agent/jobs/<id>`, `POST /agent/homework`, `GET /agent/homework/<id>`,
+`POST /agent/homework/<id>/revise`, `POST /agent/homework/<id>/review`,
+`POST /agent/homework/<id>/finish`, `POST /agent/homework/<id>/cancel`.
 
 ## Settings
 
@@ -110,20 +147,28 @@ REST fallback for agents without MCP: `POST /agent/solve {"url": "…"}` and
 | Base URL | API root, e.g. `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, `http://localhost:11434/v1` |
 | Model | e.g. `gpt-4o-mini`, `claude-sonnet-4-5`, `google/gemini-2.5-flash` |
 | API key | stored in `/data/app.db` inside the container |
-| Max tokens | reply budget per question |
+| Max tokens | reply budget per Edpuzzle question |
 | Give up after | per-job wall-clock limit, default 45 min |
+| Minimum score to pass | homework review threshold (default 78) |
+| Revision cap | warns the agent after this many revisions (default 6) |
+| Review reply budget | tokens for one review reply (default 900) |
+| telerouter URL / token | optional Classroom overview |
 
-The key never enters the page. Model calls happen in the app process (`app/llm.py`).
+The keys never enter the page. Model calls happen in the app process (`app/llm.py`,
+`app/review.py`).
 
 ## What it cannot do
 
 - **No video frames.** Edpuzzle plays school videos through a cross-origin embed, so the
   video canvas is tainted and cannot be read. Answers come from the question text, the
-  options and the video title. That is fine for most comprehension quizzes; it is not
-  "watching" the video.
+  options and the video title.
 - **No captcha solving.** If Google or Edpuzzle challenges the session, the job fails with
   "sign-in required" — open the live view and handle it yourself.
-- **One job at a time.** The browser is shared; extra jobs queue.
+- **One browser job at a time.** The browser is shared; extra Edpuzzle jobs queue.
+- **The review is a model, not a teacher.** It catches obvious AI style and missing parts; it
+  cannot know the class's marking scheme.
+- **Nothing is handed in to Classroom by Rubikon.** The agent hands it in; Rubikon keeps the
+  record, the review and your uploaded copy.
 - **Not stealthy.** Edpuzzle can see the account, the watch time and the answer timings.
 
 ## Troubleshooting
@@ -135,39 +180,44 @@ The key never enters the page. Model calls happen in the app process (`app/llm.p
 | `The option never registered as selected` | Edpuzzle changed its card markup — update the vendored jsvendor files |
 | job stuck in `running` | container restarted; jobs are marked failed on boot, re-run it |
 | live view is black | `x11vnc`/`websockify` failed to start — check `docker compose logs` |
+| General tab: "telerouter is not configured" | add the URL and token in Settings |
+| review says "No model configured" | the submission is kept; configure a model, then **Review again** |
 
 ## Development
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q      # 22 tests, no browser needed
+.venv/bin/python -m pytest tests -q      # 43 tests, no browser and no network
 docker compose up -d --build             # the real thing
 ```
 
 The solver is driven against a `FakePage` in `tests/test_core.py`, which implements the same
-contract as the Marionette driver — so the whole question→submit→continue→finish loop is
-tested without Firefox.
+contract as the Marionette driver. Homework tests fake the model and the telerouter HTTP
+calls, so nothing touches your Classroom account.
 
 ## Layout
 
 ```
 app/
   main.py        ASGI assembly, agent auth middleware, mounts
-  api.py         HTTP API + the two pages
-  mcp_server.py  MCP tools
+  api.py         HTTP API + the three pages
+  mcp_server.py  MCP tools (Edpuzzle + homework)
   runner.py      job queue + the single browser worker
   solver.py      per-question state machine (the heart)
   driver.py      Marionette: navigate, inject the bridge, poll, screenshot
   quiz.py        question list from Edpuzzle's same-origin API (page fetch)
   answers.py     JSON parsing, option matching, prompt
   llm.py         OpenAI-compatible + Anthropic transport
-  store.py       SQLite: jobs, events, config
+  homework.py    general homework state machine
+  review.py      human-likeness review prompt and verdict parsing
+  classroom.py   read-only telerouter bridge (due-work overview)
+  store.py       SQLite: jobs, homework, events, config
   vnc.py         noVNC viewer + websocket proxy
   jsvendor/      shared.js, scrape.js (from edpuzzle_ai) + bridge.js
-  static/        UI
+  static/        UI (Jobs, General, Settings)
 docker/          supervisord, entrypoint, kiosk user.js
 ext/             the bundled extension build (see ext/README.md)
-tests/           pytest, no browser required
+tests/           pytest, no browser and no network
 ```
 
 ## License

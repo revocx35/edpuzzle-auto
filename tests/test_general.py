@@ -1,0 +1,249 @@
+"""General homework: review parsing, the state machine, uploads/API, Classroom bridge.
+
+Passive only — the model and telerouter are faked, nothing leaves the process.
+"""
+from __future__ import annotations
+
+import json
+import json as _json
+import os
+import sys
+import tempfile
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _ROOT)
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+from app import classroom  # noqa: E402
+from app import homework as homework_mod  # noqa: E402
+from app import llm as llm_mod  # noqa: E402
+from app import review  # noqa: E402
+from app.store import Store  # noqa: E402
+
+
+class FakeLLM:
+    def __init__(self, replies=None):
+        self.replies = list(replies or [])
+        self.calls = 0
+
+    def configured(self):
+        return True
+
+    def complete(self, system, user):
+        self.calls += 1
+        assert "STUDENT'S SUBMISSION" in user
+        return self.replies.pop(0) if self.replies else json.dumps(
+            {"verdict": "pass", "score": 92, "problems": [], "notes": "Fine."})
+
+
+def reply(verdict="pass", score=90, problems=None, notes=""):
+    return json.dumps({"verdict": verdict, "score": score,
+                       "problems": problems or [], "notes": notes})
+
+
+@pytest.fixture()
+def store():
+    tmp = tempfile.mkdtemp(prefix="rubikon-hw-")
+    return Store(os.path.join(tmp, "app.db"))
+
+
+@pytest.fixture()
+def fake_llm(monkeypatch):
+    llm = FakeLLM()
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: llm)
+    return llm
+
+
+# --------------------------------------------------------------- review parse
+def test_parse_clean_pass_and_threshold():
+    parsed = review.parse_review(reply(score=91))
+    assert parsed["verdict"] == "pass"
+    assert parsed["problems"] == []
+    assert review.decide(parsed, 78) == "pass"
+
+
+def test_a_listed_problem_outranks_a_pass_headline():
+    parsed = review.parse_review(reply(verdict="pass", score=95, problems=[
+        {"where": "Q2", "issue": "No working shown", "fix": "Show the steps"}]))
+    assert parsed["verdict"] == "revise"
+    assert parsed["problems"][0]["fix"] == "Show the steps"
+    assert review.decide(parsed, 78) == "revise"
+
+
+def test_low_score_without_problems_still_revises():
+    parsed = review.parse_review(reply(score=40))
+    assert review.decide(parsed, 78) == "revise"
+
+
+def test_parse_handles_fenced_and_malformed_replies():
+    fenced = "```json\n" + reply(verdict="revise", score=60, problems=["Too polished"]) + "\n```"
+    parsed = review.parse_review(fenced)
+    assert parsed["verdict"] == "revise"
+    assert parsed["problems"][0]["issue"] == "Too polished"
+
+    parsed = review.parse_review("not json at all")
+    assert parsed["verdict"] == "pass"
+    assert parsed["score"] is None
+
+
+# ------------------------------------------------------------- state machine
+def test_submission_goes_back_for_a_revision_then_passes(store, fake_llm, monkeypatch):
+    fake_llm.replies = [
+        reply(verdict="revise", score=64, problems=["Reads like AI"]),
+        reply(score=93),
+    ]
+    hw = homework_mod.submit(store, title="Essay", submission="First draft", instructions="Write 300 words.")
+    assert hw["state"] == "revise"
+    assert hw["verdict"] == "revise"
+    assert json.loads(hw["review"])["problems"][0]["issue"] == "Reads like AI"
+
+    hw = homework_mod.revise(store, hw["id"], "Second draft, more human.", note="simplified")
+    assert hw["state"] == "ready"
+    assert hw["verdict"] == "pass"
+    assert hw["revision"] == 1
+    events = " | ".join(e["message"] for e in store.homework_events(hw["id"]))
+    assert "Revision 1" in events and "Review passed" in events
+
+
+def test_upload_and_finish_are_ordered(store, fake_llm):
+    hw = homework_mod.submit(store, title="Worksheet", submission="Answers")
+    assert hw["state"] == "ready"
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.mark_finished(store, hw["id"])
+
+    hw = homework_mod.attach_finished(store, hw["id"], "hw-x-sheet.pdf")
+    assert hw["state"] == "uploaded"
+    hw = homework_mod.mark_finished(store, hw["id"])
+    assert hw["state"] == "finished"
+    assert hw["finished_at"]
+
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.revise(store, hw["id"], "late change")
+
+
+def test_upload_before_a_passing_review_is_refused(store, fake_llm):
+    fake_llm.replies = [reply(verdict="revise", score=50, problems=["Incomplete"])]
+    hw = homework_mod.submit(store, title="Lab", submission="partial")
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.attach_finished(store, hw["id"], "x.pdf")
+    assert exc.value.code == "bad_state"
+
+
+def test_missing_model_keeps_the_submission(store, monkeypatch):
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: llm_mod.LLM("", "", "", "openai"))
+    hw = homework_mod.submit(store, title="Poem", submission="Roses")
+    assert hw["state"] == "submitted"
+    events = " | ".join(e["message"] for e in store.homework_events(hw["id"]))
+    assert "No model configured" in events
+
+
+def test_submit_requires_title_and_text(store, fake_llm):
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.submit(store, title="", submission="x")
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.submit(store, title="T", submission="   ")
+
+
+# ------------------------------------------------------------------- HTTP API
+def test_agent_homework_round_trip(client, monkeypatch):
+    # The app store is already built by the test run; use its real DB and a fake model.
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: FakeLLM())
+    headers = {"Authorization": "Bearer test-token"}
+    res = client.post("/agent/homework", headers=headers, json={
+        "title": "Physics questions", "submission": "1) W = F d ...",
+        "course": "Physics", "instructions": "Answer all five.",
+        "sources": ["MEB book p. 42"],
+    })
+    assert res.status_code == 200, res.text
+    hw = res.json()["homework"]
+    assert hw["state"] == "ready"
+    assert hw["sources"] == ["MEB book p. 42"]
+    hid = hw["homework_id"]
+
+    res = client.post(f"/api/homework/{hid}/upload",
+                      files={"file": ("answers.pdf", b"%PDF-1.4", "application/pdf")})
+    assert res.status_code == 200, res.text
+    assert res.json()["homework"]["state"] == "uploaded"
+
+    res = client.post(f"/agent/homework/{hid}/finish", headers=headers)
+    assert res.status_code == 200
+    assert res.json()["homework"]["state"] == "finished"
+
+    res = client.get(f"/api/homework/{hid}/finished")
+    assert res.status_code == 200
+    assert res.content == b"%PDF-1.4"
+
+    assert client.get(f"/agent/homework/{hid}", headers=headers).status_code == 200
+    assert any(h["homework_id"] == hid for h in
+               client.get("/api/homework").json()["homework"])
+
+
+def test_upload_rejects_unknown_extensions(client, monkeypatch):
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: FakeLLM())
+    headers = {"Authorization": "Bearer test-token"}
+    hw = client.post("/agent/homework", headers=headers,
+                     json={"title": "T", "submission": "S"}).json()["homework"]
+    res = client.post(f"/api/homework/{hw['homework_id']}/upload",
+                      files={"file": ("virus.exe", b"MZ", "application/octet-stream")})
+    assert res.status_code == 400
+
+
+def test_settings_mask_the_telerouter_token(client):
+    body = client.post("/api/settings", json={
+        "telerouter_url": "http://127.0.0.1:47801/mcp/",
+        "telerouter_token": "trm_secret_value"}).json()
+    assert body["telerouter_url"] == "http://127.0.0.1:47801/mcp"
+    assert body["telerouter_token_set"] is True
+    assert "trm_secret_value" not in json.dumps(body)
+    assert body["telerouter_token_masked"].startswith("trm_")
+
+    body = client.post("/api/settings", json={"telerouter_url": ""}).json()
+    assert body["telerouter_token_set"] is True  # blank keeps it
+
+
+# ------------------------------------------------------------------ classroom
+def _rpc_response(text: str) -> httpx.Response:
+    return httpx.Response(200, json={
+        "jsonrpc": "2.0", "id": 2,
+        "result": {"content": [{"type": "text", "text": text}]},
+    })
+
+
+def test_classroom_overview_decodes_the_tool_payload(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        calls.append(json)
+        assert json is not None
+        if json["method"] == "initialize":
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {}})
+        if json["method"] == "notifications/initialized":
+            return httpx.Response(202, text="")
+        body = _json.dumps({
+            "account": "a@b.c", "note": "page text",
+            "pages": [{"view": "assigned", "url": "https://classroom/x", "title": "Todo", "text": "HW"}],
+        })
+        return _rpc_response(body)
+
+    monkeypatch.setattr(classroom.httpx, "post", fake_post)
+    data = classroom.overview({"telerouter_url": "http://x/mcp", "telerouter_token": "t"})
+    assert data["account"] == "a@b.c"
+    assert data["pages"][0]["title"] == "Todo"
+    assert calls[-1]["params"]["name"] == "classroom_upcoming"
+    assert calls[-1]["params"]["arguments"]["days"] == 14
+
+
+def test_classroom_reports_a_bad_token(monkeypatch):
+    monkeypatch.setattr(classroom.httpx, "post",
+                        lambda *a, **k: httpx.Response(401, text="nope"))
+    with pytest.raises(classroom.ClassroomError) as exc:
+        classroom.overview({"telerouter_url": "http://x/mcp", "telerouter_token": "t"})
+    assert exc.value.code == "auth"
+
+
+def test_classroom_needs_a_url():
+    with pytest.raises(classroom.ClassroomError) as exc:
+        classroom.overview({})
+    assert exc.value.code == "not_configured"

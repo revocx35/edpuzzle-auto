@@ -24,6 +24,13 @@ DEFAULT_CONFIG = {
     # Job limits.
     "max_minutes": 45,
     "start_delay_ms": 1500,
+    # Homework review (General tab): same model, its own budget and rules.
+    "review_max_tokens": 900,
+    "review_min_score": 78,
+    "max_revisions": 6,
+    # Optional telerouter MCP bridge for the Google Classroom overview.
+    "telerouter_url": "",
+    "telerouter_token": "",
     # Bearer token for agents hitting /mcp and /agent/*.
     "api_token": "",
     # Hash of the settings last pushed into the extension.
@@ -73,8 +80,39 @@ class Store:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS homework (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL DEFAULT '',
+                    subject TEXT NOT NULL DEFAULT '',
+                    course TEXT NOT NULL DEFAULT '',
+                    course_id TEXT NOT NULL DEFAULT '',
+                    coursework_id TEXT NOT NULL DEFAULT '',
+                    page_url TEXT NOT NULL DEFAULT '',
+                    due_at TEXT NOT NULL DEFAULT '',
+                    instructions TEXT NOT NULL DEFAULT '',
+                    submission TEXT NOT NULL DEFAULT '',
+                    sources TEXT NOT NULL DEFAULT '[]',
+                    state TEXT NOT NULL DEFAULT 'submitted',
+                    verdict TEXT NOT NULL DEFAULT '',
+                    review TEXT NOT NULL DEFAULT '',
+                    review_score REAL,
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    finished_file TEXT NOT NULL DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    finished_at REAL
+                );
+                CREATE TABLE IF NOT EXISTS homework_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    homework_id TEXT NOT NULL,
+                    at REAL NOT NULL,
+                    level TEXT NOT NULL DEFAULT 'info',
+                    message TEXT NOT NULL
+                );
                 CREATE INDEX IF NOT EXISTS events_job ON events(job_id, id);
                 CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
+                CREATE INDEX IF NOT EXISTS homework_created ON homework(created_at DESC);
+                CREATE INDEX IF NOT EXISTS homework_events_hw ON homework_events(homework_id, id);
                 """
             )
             for key, value in DEFAULT_CONFIG.items():
@@ -199,3 +237,86 @@ class Store:
                 (job_id, max(1, limit)),
             ).fetchall()
         return [dict(r) for r in rows][::-1]
+
+    # --------------------------------------------------------------- homework
+    """General homework (the General tab): not driven by the browser.
+
+    An agent reads Google Classroom, solves the work and submits it here; the
+    app's own model reviews the submission for human-likeness, the agent revises
+    until the review passes, the user uploads the finished file and the entry is
+    marked finished.
+    """
+
+    def create_homework(self, **fields: Any) -> dict:
+        homework_id = "hw_" + uuid.uuid4().hex[:12]
+        now = time.time()
+        allowed = {
+            "title", "subject", "course", "course_id", "coursework_id", "page_url",
+            "due_at", "instructions", "submission", "sources",
+        }
+        patch = {k: v for k, v in fields.items() if k in allowed}
+        columns = ["id", "created_at", "updated_at", *patch.keys()]
+        values = [homework_id, now, now, *patch.values()]
+        placeholders = ", ".join("?" for _ in columns)
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"INSERT INTO homework({', '.join(columns)}) VALUES ({placeholders})", values
+            )
+        created = self.homework(homework_id)
+        assert created is not None
+        return created
+
+    def homework(self, homework_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM homework WHERE id=?", (homework_id,)).fetchone()
+        return dict(row) if row else None
+
+    def homeworks(self, limit: int = 50, states: Optional[list[str]] = None) -> list[dict]:
+        sql = "SELECT * FROM homework"
+        params: list[Any] = []
+        if states:
+            sql += f" WHERE state IN ({', '.join('?' for _ in states)})"
+            params.extend(states)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(max(1, limit))
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_homework(self, homework_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        allowed = {
+            "title", "subject", "course", "course_id", "coursework_id", "page_url",
+            "due_at", "instructions", "submission", "sources", "state", "verdict",
+            "review", "review_score", "revision", "finished_file", "finished_at",
+        }
+        patch = {k: v for k, v in fields.items() if k in allowed}
+        if not patch:
+            return
+        patch["updated_at"] = time.time()
+        cols = ", ".join(f"{k}=?" for k in patch)
+        with self._lock, self._conn:
+            self._conn.execute(f"UPDATE homework SET {cols} WHERE id=?", (*patch.values(), homework_id))
+
+    def homework_event(self, homework_id: str, message: str, level: str = "info") -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO homework_events(homework_id, at, level, message) VALUES (?, ?, ?, ?)",
+                (homework_id, time.time(), level, message),
+            )
+
+    def homework_events(self, homework_id: str, limit: int = 200) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM homework_events WHERE homework_id=? ORDER BY id DESC LIMIT ?",
+                (homework_id, max(1, limit)),
+            ).fetchall()
+        return [dict(r) for r in rows][::-1]
+
+    def homework_counts(self) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT state, COUNT(*) AS n FROM homework GROUP BY state"
+            ).fetchall()
+        return {row["state"]: row["n"] for row in rows}
