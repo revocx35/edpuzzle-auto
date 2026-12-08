@@ -204,7 +204,7 @@ def test_classroom_turn_in_finishes_the_entry(store):
     homework_mod.enqueue(store, hw["id"])
     homework_mod.submit(store, homework_id=hw["id"], submission="1) n = m/M")
     homework_mod.upload_finished(store, hw["id"], "essay.pdf", b"%PDF-1.4 test") if hasattr(homework_mod, "upload_finished") else None
-    store.update_homework(hw["id"], state="ready", submission_file="x.pdf", draft_at=1.0)
+    store.update_homework(hw["id"], state="ready", submission_file="x.pdf")
 
     done = homework_mod.mark_turned_in(store, hw["id"])
     assert done["state"] == "finished"
@@ -213,6 +213,21 @@ def test_classroom_turn_in_finishes_the_entry(store):
 
     with pytest.raises(homework_mod.HomeworkError):
         homework_mod.mark_turned_in(store, hw["id"])
+
+
+def test_turn_in_also_closes_a_plain_submission_without_a_draft(store):
+    hw, _ = homework_mod.discover(store, title="Book report", course_id="1", coursework_id="2")
+    store.update_homework(hw["id"], state="submitted", submission="text body")
+
+    done = homework_mod.mark_turned_in(store, hw["id"])
+    assert done["state"] == "finished"
+
+
+def test_turn_in_leaves_found_and_queued_work_alone(store):
+    hw, _ = homework_mod.discover(store, title="Not started", course_id="1", coursework_id="3")
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.mark_turned_in(store, hw["id"])
+    assert exc.value.code == "bad_state"
 
 
 def test_classroom_ids_match_in_their_url_form():

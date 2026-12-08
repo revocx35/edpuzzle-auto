@@ -26,8 +26,9 @@ WATCH_SECONDS = int(os.environ.get("CLASSROOM_WATCH_SECONDS", "90"))
 async def watch_turned_in(store) -> None:
     """Move a drafted entry to finished when Classroom says the work was turned in.
 
-    Only entries we attached a draft to are candidates, so nothing is closed behind the
-    user's back: he still presses Turn in on Classroom, and this reads the result.
+    Work the agent produced (submitted … uploaded) is a candidate; discovered/queued work
+    is left alone, so nothing closes behind the user's back: he presses Turn in on
+    Classroom, and this reads the result.
     """
     while True:
         await asyncio.sleep(WATCH_SECONDS)
@@ -36,7 +37,7 @@ async def watch_turned_in(store) -> None:
             if not classroom.configured(cfg):
                 continue
             rows = [h for h in store.homeworks(limit=60)
-                    if h.get("draft_at") and h["state"] in homework_mod.UPLOAD_STATES]
+                    if h["state"] in homework_mod.TURNED_IN_STATES]
             if not rows:
                 continue
             pairs = await asyncio.to_thread(classroom.turned_in, cfg)
@@ -84,7 +85,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Rubikon",
-        version=os.environ.get("APP_VERSION", "2.6.0"),
+        version=os.environ.get("APP_VERSION", "2.6.1"),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

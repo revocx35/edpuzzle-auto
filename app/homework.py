@@ -426,11 +426,14 @@ def cancel(store, homework_id: str) -> dict:
     return _get(store, homework_id)
 
 
+TURNED_IN_STATES = (SUBMITTED, REVIEWING, REVISE, READY, UPLOADED)
+
+
 def mark_turned_in(store, homework_id: str) -> dict:
-    """Classroom reports the draft as turned in: the entry is done."""
+    """Classroom reports the work as turned in: the entry is done."""
     homework = _get(store, homework_id)
-    if homework["state"] not in UPLOAD_STATES:
-        raise HomeworkError("Only a reviewed submission can be turned in.", "bad_state")
+    if homework["state"] not in TURNED_IN_STATES:
+        raise HomeworkError("Only work that exists can be turned in.", "bad_state")
     store.update_homework(homework_id, state=FINISHED, finished_at=time.time())
     store.homework_event(homework_id, "Classroom says it was turned in.", level="ok")
     return _get(store, homework_id)
