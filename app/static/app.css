@@ -44,11 +44,8 @@ header.top {
 }
 
 .brand { display: flex; align-items: center; gap: 12px; }
-.mark {
-  width: 30px; height: 38px; display: grid; place-items: center;
-  font-weight: 800; font-size: 12px; letter-spacing: -0.03em;
-}
-.mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.mark { display: grid; place-items: center; height: 34px; }
+.mark img { height: 26px; width: auto; display: block; }
 .brand h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .brand small { display: block; color: var(--muted); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase; }
 
