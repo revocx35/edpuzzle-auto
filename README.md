@@ -66,6 +66,13 @@ The review is deliberately strict: machine-sounding prose, missed sub-questions,
 format, invented facts and missing working all count as problems. The minimum score and the
 revision cap are in Settings.
 
+## Android client
+
+`revocx35/rubikon_android` is the native phone app: jobs with the live log and last frame, the General
+approval/review/upload queue, and settings, with authentik sign-in. It is foldable-aware (list and detail side
+by side when the phone is open, the break on the hinge when it is half folded) and ships on the self-hosted
+F-Droid repo. The server needs nothing extra beyond the `rubikon-android` OAuth2 client.
+
 ## Requirements
 
 - Docker + compose v2 on a Linux host with ~1.5 GB RAM free (Firefox + Xvfb).
