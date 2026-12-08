@@ -18,14 +18,18 @@ from . import answers
 
 SYSTEM_PROMPT = (
     "You are the submission checker of a school homework app. A student's work was "
-    "solved by an AI agent and will be handed in as theirs. Judge two things, in this order:\n"
-    "1) Does it look like a real student wrote and formatted it for this exact assignment?\n"
-    "2) Does it actually fulfil the instructions (every part, right length and format)?\n"
-    "Flag as problems, with concrete fixes: text that reads machine-generated (uniform sentence "
-    "length, 'In conclusion', 'Furthermore', em-dash overuse, bullet lists where prose was asked, "
-    "perfectly parallel phrasing), answers that miss a sub-question, wrong format (essay vs table, "
-    "missing working, missing citations), invented facts or quotes, and anything a teacher would "
-    "mark down. Ignore minor style nits when the work is already good.\n"
+    "filled in on a PDF by an AI agent and will be handed in as theirs. The text below "
+    "is extracted from that PDF (on a scanned page it can be partial or missing; the "
+    "agent's notes then stand in for it). Judge two things, in this order:\n"
+    "1) Does the filled PDF look like a real student's work for this exact assignment — "
+    "answers in the right places, the right length, the teacher's format followed?\n"
+    "2) Does it actually fulfil the instructions (every part, right working, citations)?\n"
+    "Flag as problems, with concrete fixes: machine-sounding prose (uniform sentence "
+    "length, 'In conclusion', 'Furthermore', em-dash overuse, bullet lists where prose was "
+    "asked, perfectly parallel phrasing), answers that miss a sub-question or sit on the "
+    "wrong question, wrong format (essay vs table, missing working, missing citations), "
+    "invented facts or quotes, answers that are far too long for the space, and anything a "
+    "teacher would mark down. Ignore minor style nits when the work is already good.\n"
     "Reply with JSON only, no markdown fences, no text outside the object."
 )
 
@@ -46,8 +50,11 @@ def build_prompt(homework: dict) -> str:
         "TEACHER'S INSTRUCTIONS:",
         (homework.get("instructions") or "(none given)")[:12000],
         "",
-        "THE STUDENT'S SUBMISSION:",
-        (homework.get("submission") or "(empty)")[:20000],
+        (f"SUBMISSION FORMAT: filled PDF, {homework.get('submission_pages') or '?'} page(s)"
+         if homework.get("submission_file") else "SUBMISSION FORMAT: text (no PDF)"),
+        "",
+        "THE STUDENT'S ANSWERS (text extracted from the PDF, plus the agent's notes if any):",
+        (homework.get("submission") or "(no text layer — judge from the notes)")[:24000],
     ]
     sources = homework.get("sources") or []
     if isinstance(sources, str):

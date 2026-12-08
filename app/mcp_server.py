@@ -5,6 +5,8 @@ Mounted at /mcp (streamable HTTP). Every request needs
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from typing import Any
 
@@ -30,6 +32,18 @@ INSTRUCTIONS = (
     "submission stays. After the user uploads the finished file, call finish_homework. "
     "Never claim the work is handed in before the job/homework is finished."
 )
+
+
+def _b64(value: str) -> bytes | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[-1]
+    try:
+        return base64.b64decode(raw, validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise homework_mod.HomeworkError("pdf_base64 is not valid base64.", "bad_pdf") from exc
 
 
 def _job_view(job: dict, events: list[dict] | None = None) -> dict[str, Any]:
@@ -138,13 +152,14 @@ def build(store, runner) -> FastMCP:
     def submit_homework(title: str = "", submission: str = "", instructions: str = "",
                         subject: str = "", course: str = "", course_id: str = "",
                         coursework_id: str = "", page_url: str = "", due_at: str = "",
-                        sources: list[str] | None = None, homework_id: str = "") -> dict:
-        """Hand in a solved non-Edpuzzle homework and let Rubikon review it.
+                        sources: list[str] | None = None, homework_id: str = "",
+                        pdf_base64: str = "", filename: str = "submission.pdf") -> dict:
+        """Hand in a solved non-Edpuzzle homework as a filled PDF.
 
-        Pass homework_id to fill a queued discovery instead of creating a new record.
-        submission is the full text the student would hand in. The review runs
-        immediately; the returned homework has state 'ready' (passed, submission
-        stays) or 'revise' (fix the listed problems and call revise_homework).
+        Build the PDF first, then send it as base64 in pdf_base64 (max 20 MB, 40
+        pages); `submission` carries short answer notes and is the fallback if no
+        PDF is possible. Pass homework_id to fill a queued discovery. The review
+        runs immediately; state 'ready' means it passed, 'revise' lists problems.
         """
         try:
             homework = homework_mod.submit(
@@ -152,18 +167,20 @@ def build(store, runner) -> FastMCP:
                 subject=subject, course=course, course_id=course_id,
                 coursework_id=coursework_id, page_url=page_url, due_at=due_at,
                 sources=sources or [], homework_id=homework_id,
+                pdf_bytes=_b64(pdf_base64),
             )
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
         return {"ok": True, "homework": homework_mod.view(store, homework)}
 
     @mcp.tool()
-    def revise_homework(homework_id: str, submission: str, sources: list[str] | None = None,
-                        note: str = "") -> dict:
-        """Replace the submission text with a revision and review it again."""
+    def revise_homework(homework_id: str, submission: str = "", sources: list[str] | None = None,
+                        note: str = "", pdf_base64: str = "", filename: str = "revision.pdf") -> dict:
+        """Replace the submission with a corrected filled PDF and review it again."""
         try:
             homework = homework_mod.revise(store, homework_id, submission,
-                                           sources=sources, note=note)
+                                           sources=sources, note=note,
+                                           pdf_bytes=_b64(pdf_base64))
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
         return {"ok": True, "homework": homework_mod.view(store, homework)}

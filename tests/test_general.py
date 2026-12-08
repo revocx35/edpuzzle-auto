@@ -9,6 +9,7 @@ import json as _json
 import os
 import sys
 import tempfile
+from io import BytesIO
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _ROOT)
@@ -23,6 +24,17 @@ from app import review  # noqa: E402
 from app.store import Store  # noqa: E402
 
 
+def make_pdf(pages: int = 1) -> bytes:
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(300, 300)
+    buf = BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
 class FakeLLM:
     def __init__(self, replies=None):
         self.replies = list(replies or [])
@@ -33,7 +45,7 @@ class FakeLLM:
 
     def complete(self, system, user):
         self.calls += 1
-        assert "STUDENT'S SUBMISSION" in user
+        assert "THE STUDENT'S ANSWERS" in user
         return self.replies.pop(0) if self.replies else json.dumps(
             {"verdict": "pass", "score": 92, "problems": [], "notes": "Fine."})
 
@@ -44,8 +56,9 @@ def reply(verdict="pass", score=90, problems=None, notes=""):
 
 
 @pytest.fixture()
-def store():
+def store(monkeypatch):
     tmp = tempfile.mkdtemp(prefix="rubikon-hw-")
+    monkeypatch.setattr(homework_mod, "UPLOAD_DIR", os.path.join(tmp, "uploads"))
     return Store(os.path.join(tmp, "app.db"))
 
 
@@ -205,6 +218,47 @@ def test_submit_fills_a_queued_entry_instead_of_duplicating(store, fake_llm):
     assert "Added to the queue" in events and "filled in by the agent" in events
 
 
+# ------------------------------------------------------------------- PDFs
+def test_pdf_submission_is_stored_and_finishes_without_an_upload(store, fake_llm):
+    hw = homework_mod.submit(store, title="Worksheet 4", submission="1) Answers go here.",
+                             pdf_bytes=make_pdf(2))
+    assert hw["state"] == "ready"
+    assert hw["submission_file"] and hw["submission_pages"] == 2
+    view = homework_mod.view(store, hw)
+    assert view["has_pdf"] is True
+    assert view["submission_url"].endswith("/submission.pdf")
+    assert os.path.exists(os.path.join(homework_mod.UPLOAD_DIR, hw["submission_file"]))
+
+    hw = homework_mod.mark_finished(store, hw["id"])
+    assert hw["state"] == "finished"
+
+
+def test_pdf_revision_replaces_the_file(store, fake_llm):
+    fake_llm.replies = [reply(verdict="revise", score=55, problems=["Q2 missing"])]
+    hw = homework_mod.submit(store, title="Lab", pdf_bytes=make_pdf(1))
+    assert hw["state"] == "revise"
+    hw = homework_mod.revise(store, hw["id"], pdf_bytes=make_pdf(2), note="added Q2")
+    assert hw["state"] == "ready"
+    assert hw["submission_pages"] == 2
+    assert hw["revision"] == 1
+
+
+def test_non_pdf_bytes_are_rejected(store, fake_llm):
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.submit(store, title="Bad", pdf_bytes=b"not a pdf")
+    assert exc.value.code == "bad_pdf"
+    assert store.homeworks(limit=5) == []
+
+
+def test_pdf_page_cap(store, fake_llm, monkeypatch):
+    from app import pdf as pdf_mod
+
+    monkeypatch.setattr(pdf_mod, "MAX_PAGES", 2)
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.submit(store, title="Long", pdf_bytes=make_pdf(3))
+    assert exc.value.code == "pdf_too_large"
+
+
 # ------------------------------------------------------------------- HTTP API
 def test_agent_homework_round_trip(client, monkeypatch):
     # The app store is already built by the test run; use its real DB and a fake model.
@@ -263,6 +317,23 @@ def test_agent_discover_and_queue_round_trip(client, monkeypatch):
     assert res.status_code == 200, res.text
     assert res.json()["homework"]["state"] == "ready"
     assert res.json()["homework"]["title"] == "Reading response"
+
+
+def test_agent_pdf_submission_round_trip(client, monkeypatch):
+    import base64
+
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: FakeLLM())
+    headers = {"Authorization": "Bearer test-token"}
+    res = client.post("/agent/homework", headers=headers, json={
+        "title": "PDF worksheet", "submission": "Answers 1-3",
+        "pdf_base64": base64.b64encode(make_pdf(1)).decode(),
+    })
+    assert res.status_code == 200, res.text
+    hw = res.json()["homework"]
+    assert hw["state"] == "ready" and hw["has_pdf"] is True
+    pdf = client.get(hw["submission_url"])
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+    assert client.post(f"/agent/homework/{hw['homework_id']}/finish", headers=headers).status_code == 200
 
 
 def test_upload_rejects_unknown_extensions(client, monkeypatch):

@@ -21,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tini \
         curl \
         procps \
+        poppler-utils \
         fonts-liberation \
         fonts-dejavu-core \
         ca-certificates \

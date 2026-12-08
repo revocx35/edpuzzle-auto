@@ -91,6 +91,8 @@ class Store:
                     due_at TEXT NOT NULL DEFAULT '',
                     instructions TEXT NOT NULL DEFAULT '',
                     submission TEXT NOT NULL DEFAULT '',
+                    submission_file TEXT NOT NULL DEFAULT '',
+                    submission_pages INTEGER NOT NULL DEFAULT 0,
                     sources TEXT NOT NULL DEFAULT '[]',
                     state TEXT NOT NULL DEFAULT 'submitted',
                     verdict TEXT NOT NULL DEFAULT '',
@@ -120,6 +122,13 @@ class Store:
                     "INSERT OR IGNORE INTO config(key, value) VALUES (?, ?)",
                     (key, json.dumps(value)),
                 )
+            columns = {row["name"] for row in self._conn.execute("PRAGMA table_info(homework)")}
+            for name, ddl in (
+                ("submission_file", "TEXT NOT NULL DEFAULT ''"),
+                ("submission_pages", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if name not in columns:
+                    self._conn.execute(f"ALTER TABLE homework ADD COLUMN {name} {ddl}")
 
     def _ensure_token(self) -> None:
         if os.environ.get("API_TOKEN"):
@@ -290,6 +299,7 @@ class Store:
             "title", "subject", "course", "course_id", "coursework_id", "page_url",
             "due_at", "instructions", "submission", "sources", "state", "verdict",
             "review", "review_score", "revision", "finished_file", "finished_at",
+            "submission_file", "submission_pages",
         }
         patch = {k: v for k, v in fields.items() if k in allowed}
         if not patch:

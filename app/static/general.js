@@ -79,10 +79,12 @@ function actions(hw) {
     parts.push(`<button class="small ghost" data-dequeue="${esc(hw.homework_id)}">Remove from queue</button>`);
   }
   if (hw.state === "ready" || hw.state === "uploaded") {
-    parts.push(`<input type="file" data-upload="${esc(hw.homework_id)}"
+    if (hw.has_pdf || hw.finished_file) {
+      parts.push(`<button class="primary small" data-finish="${esc(hw.homework_id)}">Mark finished</button>`);
+    }
+    parts.push(`<input type="file" data-upload="${esc(hw.homework_id)}" title="Optional: replace with your own file"
       accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.docx,.odt,.pptx,.xlsx">`);
     if (hw.state === "uploaded") {
-      parts.push(`<button class="primary small" data-finish="${esc(hw.homework_id)}">Mark finished</button>`);
       parts.push(`<a class="small" href="${esc(hw.finished_url)}">Download uploaded file</a>`);
     }
   }
@@ -102,8 +104,12 @@ function card(hw) {
   const instructions = hw.instructions
     ? `<details><summary class="hw-meta">Instructions</summary>
         <div class="hw-preview">${esc(hw.instructions)}</div></details>` : "";
+  const pdf = hw.has_pdf
+    ? `<div class="hw-actions"><a class="small" href="${esc(hw.submission_url)}" target="_blank" rel="noopener">
+        Open PDF (${esc(hw.submission_pages)} page${hw.submission_pages === 1 ? "" : "s"})</a>
+        <a class="small" href="${esc(hw.submission_url)}" download>Download PDF</a></div>` : "";
   const submission = hw.submission
-    ? `<details class="hw-sub" open><summary class="hw-meta">View submission
+    ? `<details class="hw-sub"><summary class="hw-meta">${hw.has_pdf ? "Text extracted from the PDF" : "Answer text"}
         <button class="small ghost" type="button" data-copy="${esc(hw.homework_id)}">Copy text</button>
       </summary>
         <div class="hw-preview" data-preview>${esc(hw.submission)}</div></details>` : "";
@@ -118,6 +124,7 @@ function card(hw) {
       ${hw.page_url ? `<a class="hw-meta" href="${esc(hw.page_url)}" target="_blank" rel="noopener">Open on Classroom</a>` : ""}
       ${reviewBlock(hw)}
       ${instructions}
+      ${pdf}
       ${submission}
       ${actions(hw)}
       <div class="hw-meta" data-note></div>

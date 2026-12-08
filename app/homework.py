@@ -16,6 +16,7 @@ import time
 from typing import Any, Optional
 
 from . import llm as llm_mod
+from . import pdf as pdf_mod
 from . import review as review_mod
 
 SUBMITTED = "submitted"
@@ -37,6 +38,7 @@ UPLOAD_STATES = (READY, UPLOADED)
 # States a submission may start from.
 SUBMIT_STATES = (DISCOVERED, QUEUED, REVISE)
 QUEUE_CAP = 25
+UPLOAD_DIR = __import__("os").environ.get("UPLOAD_DIR", "/data/uploads")
 
 
 class HomeworkError(RuntimeError):
@@ -68,6 +70,10 @@ def view(store, homework: dict, events: Optional[list[dict]] = None) -> dict[str
         "review_score": homework.get("review_score"),
         "revision": homework.get("revision") or 0,
         "max_revisions": _max_revisions(store),
+        "has_pdf": bool(homework.get("submission_file")),
+        "submission_pages": homework.get("submission_pages") or 0,
+        "submission_url": (f"/api/homework/{homework['id']}/submission.pdf"
+                           if homework.get("submission_file") else ""),
         "finished_file": homework.get("finished_file") or "",
         "finished_url": (f"/api/homework/{homework['id']}/finished"
                          if homework.get("finished_file") else ""),
@@ -179,16 +185,54 @@ def queue(store, limit: int = 25) -> list[dict]:
     return sorted(rows, key=lambda h: h.get("updated_at") or h.get("created_at") or 0)
 
 
+def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes: str) -> None:
+    """Store the PDF (preferred) or the text fallback, then mark it submitted."""
+    if pdf_bytes:
+        try:
+            stored, pages, text = pdf_mod.store(UPLOAD_DIR, homework_id, pdf_bytes)
+        except pdf_mod.PdfError as exc:
+            raise HomeworkError(str(exc), exc.code) from exc
+        body = text
+        if notes:
+            body = (body + "\n\nAGENT NOTES:\n" + notes).strip()
+        store.update_homework(
+            homework_id, submission_file=stored, submission_pages=pages,
+            submission=body[:60000], finished_file="", state=SUBMITTED,
+        )
+        store.homework_event(homework_id, f"PDF submitted ({pages} page{'s' if pages != 1 else ''}).",
+                             level="info")
+        if not text:
+            store.homework_event(homework_id, "The PDF has no text layer; review uses the notes.",
+                                 level="warn")
+        return
+
+    if not notes:
+        raise HomeworkError("Send the filled PDF (or at least the answer text).", "bad_request")
+    store.update_homework(homework_id, submission=notes[:40000], state=SUBMITTED,
+                          submission_file="", submission_pages=0, finished_file="")
+    store.homework_event(homework_id, "Text submission (no PDF).", level="info")
+
+
+def _as_bytes(fields: dict) -> Optional[bytes]:
+    raw = fields.get("pdf_bytes")
+    if isinstance(raw, (bytes, bytearray)):
+        return bytes(raw)
+    return None
+
+
 def submit(store, **fields: Any) -> dict:
     """Create the entry from an agent submission and review it once.
 
-    With `homework_id` the submission fills an existing discovered/queued entry
-    instead of creating a second record for the same task.
+    The submission is a filled PDF (`pdf_bytes`); `submission` carries the agent's
+    answer notes and is the fallback when no PDF can be produced. With
+    `homework_id` it fills an existing discovered/queued entry instead of creating
+    a second record.
     """
     title = str(fields.get("title") or "").strip()
-    submission = str(fields.get("submission") or "").strip()
-    if not submission:
-        raise HomeworkError("The submission text is empty — solve the work first.", "bad_request")
+    notes = str(fields.get("submission") or "").strip()
+    pdf_bytes = _as_bytes(fields)
+    if not notes and not pdf_bytes:
+        raise HomeworkError("The submission is empty — attach the filled PDF.", "bad_request")
 
     sources = fields.get("sources") or []
     if isinstance(sources, str):
@@ -200,17 +244,14 @@ def submit(store, **fields: Any) -> dict:
         homework = _get(store, homework_id)
         if homework["state"] in TERMINAL_STATES:
             raise HomeworkError(f"Homework is {homework['state']}; find it again.", "bad_state")
-        patch = {
-            "submission": submission[:40000],
-            "sources": json.dumps(sources),
-            "state": SUBMITTED,
-        }
+        patch = {"sources": json.dumps(sources)}
         if title:
             patch["title"] = title[:300]
         if str(fields.get("instructions") or "").strip():
             patch["instructions"] = str(fields["instructions"]).strip()[:20000]
         store.update_homework(homework_id, **patch)
         store.homework_event(homework_id, "Submission filled in by the agent.", level="info")
+        _apply_submission(store, homework_id, pdf_bytes, notes)
         try:
             review_now(store, homework_id)
         except HomeworkError:
@@ -219,6 +260,11 @@ def submit(store, **fields: Any) -> dict:
 
     if not title:
         raise HomeworkError("A title is required.", "bad_request")
+    if pdf_bytes:
+        try:
+            pdf_mod.inspect(pdf_bytes)
+        except pdf_mod.PdfError as exc:
+            raise HomeworkError(str(exc), exc.code) from exc
 
     homework = store.create_homework(
         title=title[:300],
@@ -229,10 +275,10 @@ def submit(store, **fields: Any) -> dict:
         page_url=str(fields.get("page_url") or "").strip()[:500],
         due_at=str(fields.get("due_at") or "").strip()[:80],
         instructions=str(fields.get("instructions") or "").strip()[:20000],
-        submission=submission[:40000],
         sources=json.dumps(sources),
     )
     store.homework_event(homework["id"], "Submitted by an agent.", level="info")
+    _apply_submission(store, homework["id"], pdf_bytes, notes)
     try:
         review_now(store, homework["id"])
     except HomeworkError:
@@ -240,22 +286,23 @@ def submit(store, **fields: Any) -> dict:
     return _get(store, homework["id"])
 
 
-def revise(store, homework_id: str, submission: str, sources: Optional[list[str]] = None,
-           note: str = "") -> dict:
+def revise(store, homework_id: str, submission: str = "", sources: Optional[list[str]] = None,
+           note: str = "", pdf_bytes: Optional[bytes] = None) -> dict:
     homework = _get(store, homework_id)
     if homework["state"] in TERMINAL_STATES:
         raise HomeworkError(f"Homework is {homework['state']}; start a new submission.", "bad_state")
-    text = (submission or "").strip()
-    if not text:
+    notes = (submission or "").strip()
+    if not notes and not pdf_bytes:
         raise HomeworkError("The revised submission is empty.", "bad_request")
     revision = int(homework.get("revision") or 0) + 1
-    store.update_homework(homework_id, submission=text[:40000], revision=revision,
-                          finished_file="", state=REVISE)
+    store.update_homework(homework_id, revision=revision, state=REVISE)
     if sources is not None:
         cleaned = [str(s).strip() for s in sources if str(s).strip()][:50]
         store.update_homework(homework_id, sources=json.dumps(cleaned))
     message = f"Revision {revision} submitted" + (f": {note.strip()}" if note.strip() else ".")
     store.homework_event(homework_id, message, level="info")
+    _apply_submission(store, homework_id, pdf_bytes, notes)
+    store.update_homework(homework_id, revision=revision)
     try:
         review_now(store, homework_id)
     except HomeworkError:
@@ -338,8 +385,8 @@ def mark_finished(store, homework_id: str) -> dict:
     homework = _get(store, homework_id)
     if homework["state"] not in UPLOAD_STATES:
         raise HomeworkError("Only a reviewed submission can be marked finished.", "bad_state")
-    if not homework.get("finished_file"):
-        raise HomeworkError("Upload the finished homework first.", "upload_required")
+    if not homework.get("finished_file") and not homework.get("submission_file"):
+        raise HomeworkError("There is no PDF to hand in yet.", "upload_required")
     store.update_homework(homework_id, state=FINISHED, finished_at=time.time())
     store.homework_event(homework_id, "Marked finished.", level="ok")
     return _get(store, homework_id)

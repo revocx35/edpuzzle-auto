@@ -107,10 +107,15 @@ frames cannot be captured and `tabs.captureVisibleTab` does not exist outside an
 The prompt therefore carries the question, the options and the video title. This is a
 deliberate trade: a frame pipeline would need a screenshot channel from VNC into the model.
 
-**General homework is text, not a browser run.** Classroom hands out PDFs and textbook
-questions; an agent already reads those well. Rubikon's value is the *approval queue*, the
-*review gate* and the record, so the state machine lives on the server and the browser stays
-free for Edpuzzle.
+**General homework is a filled PDF, not a browser run.** Classroom hands out PDFs and textbook
+pages; an agent reads those and draws answers onto the same document. Rubikon's value is the
+*approval queue*, the *review gate*, the PDF record and the upload-ready artifact, so the state
+machine lives on the server and the browser stays free for Edpuzzle.
+
+**The PDF is inspected, not trusted.** `app/pdf.py` checks the magic bytes, page count (40) and
+size (20 MB), extracts the text layer for the review and stores the file under a generated name.
+A scanned page has no text layer; the agent's answer notes then stand in for it, which is why
+`submit_homework` still carries `submission` as notes.
 
 **The review is a separate prompt and a separate budget.** `review_max_tokens` keeps the
 checker from rambling, `review_min_score` sets the bar, and `max_revisions` (default 6)
@@ -165,10 +170,12 @@ any non-terminal ──(cancel)──► cancelled        uploaded ──(finish
 - `homework_queue` returns `queued` items oldest approval first, and `submit_homework` with
   a `homework_id` fills that entry instead of creating a duplicate.
 - `submitted` also appears when no model is configured: the work is stored and the review
-  is skipped with a warning, so nothing is lost.
+  is skipped with a warning, so nothing is lost. A submission is a PDF (`submission_file`);
+  text-only is the fallback.
 - A provider error leaves the entry in `submitted` (or back in `revise`/`ready`) with an
   error event.
-- Upload is accepted only in `ready`/`uploaded`; finish needs a stored file.
+- Upload is accepted only in `ready`/`uploaded`; finish needs a PDF (`submission_file` or a
+  replacement `finished_file`).
 - Every transition writes a row in `homework_events`, which the UI and MCP both read.
 
 ## Security model

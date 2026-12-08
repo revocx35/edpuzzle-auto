@@ -49,14 +49,14 @@ guessing. The guards are the same ones the extension uses: whole-label button ma
    due-work list), gets the PDF or finds the required book. Every task it finds is recorded
    with `discover_homework` (deduplicated) and appears under **Found by the agent**.
 2. **You** press **Add to queue** on the tasks you want. Nothing is solved before that.
-3. On its next run the agent calls `homework_queue`, solves the approved items and hands the
-   work in with `submit_homework` + that entry's `homework_id`. Rubikon's model reviews it
-   immediately for human-likeness and completeness and stores every finding.
-4. A failing review sets `revise`; the agent calls `revise_homework` with corrected text and
-   the review runs again. A passing review sets `ready` — the submission stays.
-5. You fetch the finished homework, upload the file and press **Mark finished**. Upload and
-   finish are separate, so an unfinished draft never looks handed in.
-6. `finish_homework` (or the button) ends the entry.
+3. On its next run the agent calls `homework_queue`, solves the approved items, fills the
+   task's PDF (the teacher's worksheet or the book pages) and hands in **that PDF** with
+   `submit_homework` + `homework_id` + `pdf_base64`. Rubikon extracts the text and reviews
+   it for human-likeness and completeness and stores every finding.
+4. A failing review sets `revise`; the agent regenerates the PDF with the fixes and calls
+   `revise_homework` with the new file. A passing review sets `ready` — the PDF stays.
+5. You open the PDF from the card and press **Mark finished** once you have handed it in.
+   Uploading your own replacement file is optional.
 
 The review is deliberately strict: machine-sounding prose, missed sub-questions, wrong
 format, invented facts and missing working all count as problems. The minimum score and the
@@ -129,9 +129,9 @@ Tools:
 | `classroom_overview` | `days?`, `past_days?`, `include_done?` | Classroom's due pages through telerouter |
 | `discover_homework` | `title`, `instructions?`, `subject?`, `course?`, `course_id?`, `coursework_id?`, `page_url?`, `due_at?` | found entry, `created` false when it already exists |
 | `homework_queue` | `limit?` | approved work, oldest approval first |
-| `submit_homework` | `submission`, `homework_id?`, `title?`, `instructions?`, `sources?` | homework with state `ready` or `revise` |
+| `submit_homework` | `pdf_base64`, `homework_id?`, `submission?` (answer notes), `sources?` | homework with state `ready` or `revise` |
 | `homework_status` | `homework_id` | state, verdict, problems, events |
-| `revise_homework` | `homework_id`, `submission`, `sources?`, `note?` | homework after the new review |
+| `revise_homework` | `homework_id`, `pdf_base64`, `submission?` (notes), `sources?`, `note?` | homework after the new review |
 | `review_homework` | `homework_id` | run another review pass |
 | `list_homework` | `limit?` | recent homework, newest first |
 | `finish_homework` | `homework_id` | `{ok}` after the upload |
@@ -170,6 +170,8 @@ The keys never enter the page. Model calls happen in the app process (`app/llm.p
 - **No captcha solving.** If Google or Edpuzzle challenges the session, the job fails with
   "sign-in required" — open the live view and handle it yourself.
 - **One browser job at a time.** The browser is shared; extra Edpuzzle jobs queue.
+- **Submissions are PDFs.** A text-only hand-in is accepted as a fallback, but the artifact
+  you download and hand in is the filled PDF (max 20 MB, 40 pages).
 - **The review is a model, not a teacher.** It catches obvious AI style and missing parts; it
   cannot know the class's marking scheme.
 - **Nothing is handed in to Classroom by Rubikon.** The agent hands it in; Rubikon keeps the
@@ -192,7 +194,7 @@ The keys never enter the page. Model calls happen in the app process (`app/llm.p
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q      # 48 tests, no browser and no network
+.venv/bin/python -m pytest tests -q      # 53 tests, no browser and no network
 docker compose up -d --build             # the real thing
 ```
 
@@ -215,6 +217,7 @@ app/
   llm.py         OpenAI-compatible + Anthropic transport
   homework.py    general homework state machine
   review.py      human-likeness review prompt and verdict parsing
+  pdf.py         PDF validation, page cap, text extraction, storage
   classroom.py   read-only telerouter bridge (due-work overview)
   store.py       SQLite: jobs, homework, events, config
   vnc.py         noVNC viewer + websocket proxy

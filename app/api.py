@@ -30,7 +30,7 @@ MASK = "••••••••"
 
 class HomeworkIn(BaseModel):
     title: str = ""
-    submission: str
+    submission: str = ""
     instructions: str = ""
     subject: str = ""
     course: str = ""
@@ -40,6 +40,8 @@ class HomeworkIn(BaseModel):
     due_at: str = ""
     sources: list[str] = []
     homework_id: str = ""
+    pdf_base64: str = ""
+    filename: str = ""
 
 
 class DiscoverIn(BaseModel):
@@ -54,9 +56,11 @@ class DiscoverIn(BaseModel):
 
 
 class ReviseIn(BaseModel):
-    submission: str
+    submission: str = ""
     sources: Optional[list[str]] = None
     note: str = ""
+    pdf_base64: str = ""
+    filename: str = ""
 
 
 class JobIn(BaseModel):
@@ -371,6 +375,19 @@ def _safe_ext(filename: str) -> str:
     return ext if ext in UPLOAD_EXT else ""
 
 
+def _decode_pdf(value: str) -> bytes:
+    import base64
+    import binascii
+
+    raw = (value or "").strip()
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[-1]
+    try:
+        return base64.b64decode(raw, validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="pdf_base64 is not valid base64.") from exc
+
+
 def _store_finished_upload(homework_id: str, filename: str, data: bytes) -> str:
     ext = _safe_ext(filename)
     if not ext:
@@ -474,13 +491,28 @@ def dequeue_homework(homework_id: str):
 def finished_file(homework_id: str):
     ctx = require()
     homework = ctx.store.homework(homework_id)
-    if not homework or not homework.get("finished_file"):
+    stored = homework and (homework.get("finished_file") or homework.get("submission_file"))
+    if not stored:
         raise HTTPException(status_code=404, detail="no finished file")
-    path = os.path.join(UPLOAD_DIR, os.path.basename(homework["finished_file"]))
+    path = os.path.join(UPLOAD_DIR, os.path.basename(stored))
     if not os.path.exists(path):
         raise HTTPException(status_code=404, detail="file missing")
-    name = homework["finished_file"].split("-", 1)[-1]
+    name = os.path.basename(stored).split("-", 1)[-1]
     return FileResponse(path, filename=name)
+
+
+@router.get("/api/homework/{homework_id}/submission.pdf")
+def submission_pdf(homework_id: str):
+    ctx = require()
+    homework = ctx.store.homework(homework_id)
+    if not homework or not homework.get("submission_file"):
+        raise HTTPException(status_code=404, detail="no submission PDF")
+    path = os.path.join(UPLOAD_DIR, os.path.basename(homework["submission_file"]))
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="file missing")
+    name = f"{(homework.get('title') or 'homework')[:60]}.pdf"
+    name = re.sub(r"[^A-Za-z0-9._ -]+", "-", name)
+    return FileResponse(path, media_type="application/pdf", filename=name)
 
 
 @router.get("/api/general/classroom")
@@ -499,8 +531,12 @@ def classroom_overview(days: int = 14, past_days: int = 7, include_done: bool = 
 @router.post("/agent/homework")
 def agent_submit_homework(body: HomeworkIn):
     ctx = require()
+    data = body.model_dump()
+    pdf = _decode_pdf(data.pop("pdf_base64", "")) if data.get("pdf_base64") else None
+    data.pop("pdf_base64", None)
+    data["pdf_bytes"] = pdf
     try:
-        homework = homework_mod.submit(ctx.store, **body.model_dump())
+        homework = homework_mod.submit(ctx.store, **data)
     except homework_mod.HomeworkError as exc:
         raise _hw_error(exc) from exc
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}
@@ -548,9 +584,12 @@ def agent_homework(homework_id: str):
 @router.post("/agent/homework/{homework_id}/revise")
 def agent_revise_homework(homework_id: str, body: ReviseIn):
     ctx = require()
+    data = body.model_dump()
+    pdf = _decode_pdf(data.pop("pdf_base64", "")) if data.get("pdf_base64") else None
+    data.pop("pdf_base64", None)
+    data["pdf_bytes"] = pdf
     try:
-        homework = homework_mod.revise(ctx.store, homework_id, body.submission,
-                                       sources=body.sources, note=body.note)
+        homework = homework_mod.revise(ctx.store, homework_id, **data)
     except homework_mod.HomeworkError as exc:
         raise _hw_error(exc) from exc
     return {"ok": True, "homework": homework_mod.view(ctx.store, homework)}

@@ -20,8 +20,9 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 5. **No secrets, hosts or paths in the repo.** The image installs nothing outside the
    Dockerfile; the app reads only `DB_PATH`, `SHOT_DIR`, `UPLOAD_DIR`, `API_TOKEN`,
    `LOG_LEVEL`.
-6. **Homework is never finished without a file.** `ready` only means the review passed;
-   upload and finish are separate transitions and must stay so.
+6. **Homework is never finished without a PDF.** `ready` only means the review passed; a
+   submission is a filled PDF (`submission_file`), text is the fallback. Upload and finish
+   stay separate.
 7. **The review stays a separate prompt.** Its threshold, token budget and revision cap are
    config, not constants in the flow. A blocking problem always beats a "pass" headline.
 
@@ -39,7 +40,8 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
   with a fallback, never as the only path.
 - `app/homework.py` — the General state machine (discover → queue → submit → review →
   revise/ready → upload → finished). `app/review.py` is the review prompt and verdict parser; `app/classroom.py` is
-  the read-only telerouter bridge. Keep all three free of DOM knowledge.
+  the read-only telerouter bridge; `app/pdf.py` validates and extracts the submitted PDF.
+  Keep all four free of DOM knowledge.
 - `app/api.py` / `app/mcp_server.py` — HTTP and MCP surfaces. Both must return
   `{ok: false, error}` rather than raising for user errors.
 - `app/store.py` — SQLite. `update_job` whitelists columns on purpose; keep it that way.
@@ -50,7 +52,7 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 48 tests, no browser or network needed
+.venv/bin/python -m pytest tests -q     # 53 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```
