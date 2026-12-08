@@ -172,7 +172,11 @@ any non-terminal ──(cancel)──► cancelled        uploaded ──(finish
 - **Draft upload** (`upload_draft`) is the only Classroom write: it prepares a one-time upload
   with telerouter, POSTs the PDF (25 MB cap) and attaches it as a DRAFT — never a turn-in. It
   needs the entry's `course_id`/`coursework_id` and a configured telerouter. The upload URL
-  from telerouter's command is loopback, so it is rebuilt from the configured host.
+  from telerouter's command is loopback, so it is rebuilt from the configured host. A tool
+  reply with `isError` raises, and `draft_at` is only set when telerouter answers
+  `state == "draft"`; anything else is a visible failure, never a false success. The bearer
+  token is sent over TLS verified against telerouter's `/ca.pem`, fetched once and pinned by
+  SHA-256 (a changed fingerprint stops the call until it is re-pinned).
 
 - `discovered` is what the agent found; nothing is solved until the user approves it into
   the queue (capacity `QUEUE_CAP`, 25).

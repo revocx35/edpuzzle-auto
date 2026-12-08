@@ -4,12 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rubikon — Settings</title>
+<link rel="icon" href="/static/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <div class="mark">RB</div>
+    <div class="mark"><img src="/static/logo.png" alt=""></div>
     <div>
       <h1>Rubikon</h1>
       <small>settings</small>
@@ -113,6 +115,7 @@
         <small class="hint" id="telerouterState">no token stored</small>
       </label>
     </div>
+    <p class="hint" id="telerouterCa" style="margin-top:12px"></p>
   </section>
 
   <section class="panel">
@@ -123,7 +126,8 @@
       <code>homework_queue</code>, <code>submit_homework</code>,
       <code>homework_status</code>, <code>revise_homework</code>, <code>review_homework</code>,
       <code>list_homework</code>, <code>finish_homework</code>, <code>cancel_homework</code>,
-      <code>classroom_overview</code>. Plus <code>app_status</code>.
+      <code>request_revision</code>, <code>upload_draft</code>, <code>classroom_overview</code>.
+      Plus <code>app_status</code>.
       Every request needs the bearer token below.
     </p>
     <div class="split">

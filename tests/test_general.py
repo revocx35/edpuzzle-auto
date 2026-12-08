@@ -23,6 +23,14 @@ from app import llm as llm_mod  # noqa: E402
 from app import review  # noqa: E402
 from app.store import Store  # noqa: E402
 
+REAL_VERIFY = classroom._verify
+
+
+@pytest.fixture(autouse=True)
+def no_live_ca(monkeypatch):
+    """Classroom tests never fetch telerouter's CA; the CA tests put the real one back."""
+    monkeypatch.setattr(classroom, "_verify", lambda cfg: True)
+
 
 def make_pdf(pages: int = 1) -> bytes:
     from pypdf import PdfWriter
@@ -495,7 +503,7 @@ def test_homework_upload_draft_needs_ids_and_sets_the_stamp(store, fake_llm, mon
     store.update_homework(hw["id"], course_id="c1", coursework_id="w1")
     calls = []
     monkeypatch.setattr("app.homework.classroom.upload_draft",
-                        lambda *a, **k: calls.append(a) or {"ok": True})
+                        lambda *a, **k: calls.append(a) or {"state": "draft"})
     hw = homework_mod.upload_draft(store, hw["id"])
     assert hw["draft_at"]
     assert calls and calls[0][1:3] == ("c1", "w1")
@@ -514,3 +522,44 @@ def test_homework_upload_draft_reports_telerouter_errors(store, fake_llm, monkey
         homework_mod.upload_draft(store, hw["id"])
     assert "already turned in" in str(exc.value)
     assert "Draft upload failed" in " ".join(e["message"] for e in store.homework_events(hw["id"]))
+
+
+def test_tool_raises_on_is_error(monkeypatch):
+    """A failed attach answered {"isError": true}; it must not pass as a draft."""
+    calls = iter([
+        {}, {},
+        {"isError": True, "content": [{"type": "text", "text": "no such upload"}]},
+    ])
+    monkeypatch.setattr(classroom, "_rpc", lambda *a, **k: next(calls))
+    with pytest.raises(classroom.ClassroomError) as exc:
+        classroom._tool({}, "classroom_attach_draft", {})
+    assert "no such upload" in str(exc.value)
+    assert exc.value.code == "tool_error"
+
+
+def test_homework_upload_draft_requires_a_draft_state(store, fake_llm, monkeypatch):
+    hw = homework_mod.submit(store, title="Turned in", pdf_bytes=make_pdf(1))
+    store.update_homework(hw["id"], course_id="c1", coursework_id="w1")
+    monkeypatch.setattr("app.homework.classroom.upload_draft",
+                        lambda *a, **k: {"state": "turned_in"})
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.upload_draft(store, hw["id"])
+    assert exc.value.code == "not_draft"
+    assert homework_mod._get(store, hw["id"])["draft_at"] is None
+
+
+def test_ca_is_fetched_once_and_pinned(tmp_path, monkeypatch):
+    monkeypatch.setattr(classroom, "_verify", REAL_VERIFY)
+    ca = tmp_path / "ca.pem"
+    cfg = {"telerouter_url": "https://192.0.2.1:8443/mcp", "telerouter_ca": str(ca)}
+    monkeypatch.setattr(classroom.httpx, "get",
+                        lambda *a, **k: httpx.Response(200, content=b"-----BEGIN CERTIFICATE-----\nx\n"))
+    assert classroom._verify(cfg) == str(ca)
+    assert ca.read_bytes().startswith(b"-----BEGIN")
+    assert (tmp_path / "ca.pem.sha256").exists()
+    classroom._verify(cfg)                      # same file, same pin
+
+    ca.write_bytes(b"-----BEGIN CERTIFICATE-----\nother\n")
+    with pytest.raises(classroom.ClassroomError) as exc:
+        classroom._verify(cfg)
+    assert exc.value.code == "ca_changed"

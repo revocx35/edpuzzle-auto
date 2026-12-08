@@ -33,6 +33,9 @@ function load(data) {
   $("telerouterState").textContent = data.telerouter_token_set
     ? "stored — leave blank to keep it"
     : "no token stored";
+  $("telerouterCa").textContent = data.telerouter_ca_sha256
+    ? `TLS: pinned to telerouter's CA, sha256 ${data.telerouter_ca_sha256} — compare it with the MCP access page.`
+    : "TLS: the CA is fetched and pinned on the first call.";
   $("apiKey").value = "";
   $("apiKey").placeholder = data.llm_api_key_set ? data.llm_api_key_masked : "sk-…";
   $("keyState").textContent = data.llm_api_key_set

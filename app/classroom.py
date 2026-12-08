@@ -10,8 +10,11 @@ instructions. It is passed through as-is.
 """
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -57,6 +60,61 @@ def _payload_text(response: httpx.Response) -> dict:
         raise ClassroomError(f"telerouter answered with non-JSON: {body[:200]}", "bad_response") from exc
 
 
+def _origin(cfg: dict) -> str:
+    base = urlparse(str(cfg.get("telerouter_url") or "").strip())
+    if not base.hostname:
+        raise ClassroomError("No telerouter URL configured — add one in Settings.", "not_configured")
+    port = f":{base.port}" if base.port else ""
+    return f"{base.scheme or 'https'}://{base.hostname}{port}"
+
+
+def ca_path(cfg: dict) -> Path:
+    given = str(cfg.get("telerouter_ca") or "").strip()
+    if given:
+        return Path(given)
+    return Path(os.environ.get("DB_PATH", "/data/rubikon.db")).parent / "telerouter-ca.pem"
+
+
+def ca_sha(cfg: dict) -> str:
+    path = ca_path(cfg)
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else ""
+    except OSError:
+        return ""
+
+
+def _verify(cfg: dict) -> str:
+    """Path to telerouter's pinned CA, fetching it once and refusing a changed fingerprint.
+
+    The bearer token goes over TLS, so the self-signed certificate is verified
+    against this CA instead of being waved through.
+    """
+    path = ca_path(cfg)
+    pin_file = path.with_suffix(path.suffix + ".sha256")
+    if not path.exists():
+        try:
+            response = httpx.get(_origin(cfg) + "/ca.pem", timeout=TIMEOUT, verify=False)
+        except httpx.HTTPError as exc:
+            raise ClassroomError(f"Could not fetch telerouter's CA: {exc}", "network") from exc
+        if response.status_code >= 400 or b"BEGIN CERTIFICATE" not in response.content:
+            raise ClassroomError(f"telerouter's CA could not be fetched ({response.status_code}).",
+                                 "bad_response")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(response.content)
+        path.chmod(0o600)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    pin = pin_file.read_text().strip() if pin_file.exists() else ""
+    if pin and digest != pin:
+        raise ClassroomError(
+            f"telerouter's CA fingerprint changed ({digest[:16]}…, pinned {pin[:16]}…). "
+            f"Compare /ca.pem with the MCP access page, then delete {pin_file} to re-pin.",
+            "ca_changed")
+    if not pin:
+        pin_file.write_text(digest + "\n")
+        pin_file.chmod(0o600)
+    return str(path)
+
+
 def _rpc(cfg: dict, method: str, params: dict | None = None, rpc_id: int | None = 1) -> dict:
     url = str(cfg.get("telerouter_url") or "").strip()
     if not url:
@@ -68,7 +126,7 @@ def _rpc(cfg: dict, method: str, params: dict | None = None, rpc_id: int | None 
         payload["id"] = rpc_id
     try:
         response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TOOL_TIMEOUT,
-                              verify=False)
+                              verify=_verify(cfg))
     except httpx.HTTPError as exc:
         raise ClassroomError(f"Could not reach telerouter: {exc}", "network") from exc
     if response.status_code == 401:
@@ -96,13 +154,19 @@ def _tool(cfg: dict, name: str, arguments: dict) -> dict:
     _rpc(cfg, "notifications/initialized", rpc_id=None)
     result = _rpc(cfg, "tools/call", {"name": name, "arguments": arguments}, rpc_id=2)
     content = result.get("content") or []
+    text = ""
     for part in content:
         if isinstance(part, dict) and part.get("type") == "text":
-            try:
-                parsed = json.loads(part.get("text") or "")
-            except ValueError:
-                return {"text": part.get("text") or ""}
-            return parsed if isinstance(parsed, dict) else {"items": parsed}
+            text = part.get("text") or ""
+            break
+    if result.get("isError"):
+        raise ClassroomError(f"telerouter: {text[:400] or name + ' failed'}", "tool_error")
+    if text:
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return {"text": text}
+        return parsed if isinstance(parsed, dict) else {"items": parsed}
     return result if isinstance(result, dict) else {}
 
 
@@ -149,7 +213,7 @@ def upload_draft(cfg: dict, course: str, coursework_id: str, filename: str, data
     headers = {"X-Upload-Code": code.group(1), "Content-Type": "application/pdf"}
     try:
         response = httpx.post(url, content=data, headers=headers, timeout=UPLOAD_TIMEOUT,
-                              verify=False)
+                              verify=_verify(cfg))
     except httpx.HTTPError as exc:
         raise ClassroomError(f"Could not send the file to telerouter: {exc}", "network") from exc
     if response.status_code >= 400:

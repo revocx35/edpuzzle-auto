@@ -92,7 +92,8 @@ Open `http://<host>:8080`.
 2. **Settings → Homework review**: set the pass threshold and revision cap if the defaults
    (78, 6) do not suit you.
 3. **Settings → Google Classroom**: paste telerouter's MCP URL and token to show the due list
-   on the General tab. Optional.
+   on the General tab and to use **Upload draft**. The URL must be reachable from the app
+   container (the LAN address, not telerouter's loopback). Optional.
 4. **Jobs → Open the Edpuzzle login**, then use the live view to sign in with Google.
    The container's profile keeps that session across restarts.
 5. Paste an assignment link and press **Solve it** — or hand a homework in over MCP.
@@ -151,6 +152,11 @@ REST fallback for agents without MCP (same Bearer token): `POST /agent/solve`,
 `POST /agent/homework/<id>/finish`, `POST /agent/homework/<id>/cancel`,
 `POST /agent/homework/<id>/upload-draft`.
 
+## Logo
+
+`app/static/logo.png` (with `favicon.ico` and `apple-touch-icon.png`) is the app mark; the
+header and every page icon use it. Replace those three files to re-brand.
+
 ## Settings
 
 | Setting | Meaning |
@@ -164,7 +170,8 @@ REST fallback for agents without MCP (same Bearer token): `POST /agent/solve`,
 | Minimum score to pass | homework review threshold (default 78) |
 | Revision cap | warns the agent after this many revisions (default 6) |
 | Review reply budget | tokens for one review reply (default 900) |
-| telerouter URL / token | optional Classroom overview |
+| telerouter URL / token | optional Classroom overview and draft upload |
+| telerouter CA | fetched from `/ca.pem` on first use and pinned by SHA-256 (shown on the page) |
 
 The keys never enter the page. Model calls happen in the app process (`app/llm.py`,
 `app/review.py`).
@@ -201,7 +208,7 @@ The keys never enter the page. Model calls happen in the app process (`app/llm.p
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q      # 59 tests, no browser and no network
+.venv/bin/python -m pytest tests -q      # 62 tests, no browser and no network
 docker compose up -d --build             # the real thing
 ```
 

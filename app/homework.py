@@ -445,11 +445,16 @@ def upload_draft(store, homework_id: str) -> dict:
     title = (homework.get("title") or "homework").strip()[:60]
     filename = "".join(c if c.isalnum() or c in " ._-" else "-" for c in title).strip() or "homework"
     try:
-        classroom.upload_draft(store.config(), homework["course_id"], homework["coursework_id"],
-                               filename + ".pdf", data)
+        result = classroom.upload_draft(store.config(), homework["course_id"],
+                                        homework["coursework_id"], filename + ".pdf", data)
     except classroom.ClassroomError as exc:
         store.homework_event(homework_id, f"Draft upload failed: {exc}", level="error")
         raise HomeworkError(str(exc), exc.code) from exc
+    if str(result.get("state") or "") != "draft":
+        store.homework_event(homework_id, "Attached, but Classroom reports the work as turned in.",
+                             level="warn")
+        raise HomeworkError("The file is attached, but Classroom does not show it as a draft.",
+                            "not_draft")
     store.update_homework(homework_id, draft_at=time.time())
     store.homework_event(homework_id, "Uploaded to Classroom as a draft — not turned in.", level="ok")
     return _get(store, homework_id)

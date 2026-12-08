@@ -84,6 +84,7 @@ class SettingsIn(BaseModel):
     max_revisions: Optional[int] = None
     telerouter_url: Optional[str] = None
     telerouter_token: Optional[str] = None
+    telerouter_ca: Optional[str] = None
 
 
 class OpenIn(BaseModel):
@@ -210,6 +211,8 @@ def get_settings():
         "telerouter_url": cfg.get("telerouter_url", ""),
         "telerouter_token_set": bool(cfg.get("telerouter_token")),
         "telerouter_token_masked": llm_mod.mask(cfg.get("telerouter_token", "")),
+        "telerouter_ca": str(classroom.ca_path(cfg)) if cfg.get("telerouter_url") else "",
+        "telerouter_ca_sha256": classroom.ca_sha(cfg) if cfg.get("telerouter_url") else "",
         "model_configured": llm.configured(),
         "api_token": ctx.store.token(),
         "mcp_url": "/mcp/",
@@ -240,9 +243,17 @@ def save_settings(body: SettingsIn):
         patch["max_revisions"] = max(1, min(20, int(patch["max_revisions"])))
     if "max_minutes" in patch:
         patch["max_minutes"] = max(5, min(180, int(patch["max_minutes"])))
-    for key in ("llm_base_url", "telerouter_url"):
+    for key in ("llm_base_url", "telerouter_url", "telerouter_ca"):
         if key in patch:
             patch[key] = str(patch[key]).strip().rstrip("/")
+    old_url = str(ctx.store.config().get("telerouter_url") or "").strip().rstrip("/")
+    if "telerouter_url" in patch and patch["telerouter_url"] != old_url and "telerouter_ca" not in patch:
+        ca = classroom.ca_path(ctx.store.config())
+        for path in (ca, ca.with_suffix(ca.suffix + ".sha256")):
+            try:
+                path.unlink()
+            except OSError:
+                pass
     for k, v in patch.items():
         ctx.store.set(k, v)
     return get_settings()

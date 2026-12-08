@@ -29,7 +29,11 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
    `revision_requested`, and `homework_queue` must return it before new discoveries; the
    user's note goes into the review prompt until the revision is reviewed.
 9. **Draft upload is a Classroom write, but only a draft.** `upload_draft` must go through
-   telerouter's prepare→upload→attach pair and must never turn the work in.
+   telerouter's prepare→upload→attach pair and must never turn the work in. A tool reply with
+   `isError`, or an attach whose `state` is not `draft`, is a failure (no `draft_at`).
+10. **TLS is pinned, not waved through.** The telerouter bearer token goes over TLS verified
+    against its `/ca.pem`. The CA is fetched once and pinned by SHA-256; a changed fingerprint
+    must stop the call with a message naming both hashes and the pin file.
 
 ## Layout
 
@@ -57,7 +61,7 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 59 tests, no browser or network needed
+.venv/bin/python -m pytest tests -q     # 62 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```
