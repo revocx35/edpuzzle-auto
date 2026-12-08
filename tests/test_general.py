@@ -259,6 +259,41 @@ def test_pdf_page_cap(store, fake_llm, monkeypatch):
     assert exc.value.code == "pdf_too_large"
 
 
+# --------------------------------------------------------- user change requests
+def test_request_changes_sends_it_back_to_the_agent(store, fake_llm):
+    hw = homework_mod.submit(store, title="Essay", pdf_bytes=make_pdf(1))
+    assert hw["state"] == "ready"
+
+    hw = homework_mod.request_revision(store, hw["id"], "Shorten Q2 and show the working.")
+    assert hw["state"] == "revision_requested"
+    assert hw["user_note"] == "Shorten Q2 and show the working."
+    assert hw["id"] in [h["id"] for h in homework_mod.queue(store)]
+
+    # The next run revises; the note goes into the review prompt and clears after.
+    seen = {}
+
+    def complete(system, user):
+        seen["prompt"] = user
+        return reply(score=95)
+
+    fake_llm.complete = complete
+    hw = homework_mod.revise(store, hw["id"], pdf_bytes=make_pdf(1), note="shortened Q2")
+    assert hw["state"] == "ready"
+    assert hw["user_note"] == ""
+    assert "Shorten Q2" in seen["prompt"]
+
+
+def test_request_changes_needs_a_note_and_a_reviewable_state(store, fake_llm):
+    hw, _ = homework_mod.discover(store, title="Not solved")
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.request_revision(store, hw["id"], "do it")
+    assert exc.value.code == "bad_state"
+
+    hw = homework_mod.submit(store, title="Essay", pdf_bytes=make_pdf(1))
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.request_revision(store, hw["id"], "   ")
+
+
 # ------------------------------------------------------------------- HTTP API
 def test_agent_homework_round_trip(client, monkeypatch):
     # The app store is already built by the test run; use its real DB and a fake model.
@@ -334,6 +369,23 @@ def test_agent_pdf_submission_round_trip(client, monkeypatch):
     pdf = client.get(hw["submission_url"])
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
     assert client.post(f"/agent/homework/{hw['homework_id']}/finish", headers=headers).status_code == 200
+
+
+def test_agent_request_changes_endpoint(client, monkeypatch):
+    import base64
+
+    monkeypatch.setattr(llm_mod, "from_config", lambda cfg: FakeLLM())
+    headers = {"Authorization": "Bearer test-token"}
+    hw = client.post("/agent/homework", headers=headers, json={
+        "title": "Change me", "pdf_base64": base64.b64encode(make_pdf(1)).decode(),
+    }).json()["homework"]
+    res = client.post(f"/api/homework/{hw['homework_id']}/request-changes", json={"note": "redo Q1"})
+    assert res.status_code == 200
+    assert res.json()["homework"]["state"] == "revision_requested"
+    queue = client.get("/agent/homework/queue", headers=headers).json()["homework"]
+    assert hw["homework_id"] in [h["homework_id"] for h in queue]
+    assert client.post(f"/api/homework/{hw['homework_id']}/request-changes",
+                       json={"note": ""}).status_code == 400
 
 
 def test_upload_rejects_unknown_extensions(client, monkeypatch):

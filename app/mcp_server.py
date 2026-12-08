@@ -25,11 +25,12 @@ INSTRUCTIONS = (
     "Google Classroom if configured, otherwise use your own Classroom access) and record each "
     "task you find with discover_homework — the user presses Add to queue on the General tab. "
     "On the next run, call homework_queue, solve the approved items and call submit_homework "
-    "with their homework_id plus the full submission text. Rubikon's own model reviews the "
-    "submission for human-likeness and completeness. "
+    "with their homework_id plus the filled PDF. Items in state revision_requested already have "
+    "a PDF and the user's change note — fix that PDF and call revise_homework instead. "
+    "Rubikon's own model reviews the submission for human-likeness and completeness. "
     "Poll homework_status: state 'revise' carries review problems — call revise_homework with "
-    "the corrected full text and check again; state 'ready' means the review passed and the "
-    "submission stays. After the user uploads the finished file, call finish_homework. "
+    "the corrected PDF and check again; state 'ready' means the review passed and the PDF "
+    "stays. After the user uploads the finished PDF, call finish_homework. "
     "Never claim the work is handed in before the job/homework is finished."
 )
 
@@ -210,6 +211,18 @@ def build(store, runner) -> FastMCP:
         return {"ok": True, "homework": [homework_mod.view(store, h) for h in rows]}
 
     @mcp.tool()
+    def request_revision(homework_id: str, note: str) -> dict:
+        """Send submitted work back to the agent with the user's change note.
+
+        The entry becomes state revision_requested and homework_queue returns it.
+        """
+        try:
+            homework = homework_mod.request_revision(store, homework_id, note)
+        except homework_mod.HomeworkError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        return {"ok": True, "homework": homework_mod.view(store, homework)}
+
+    @mcp.tool()
     def finish_homework(homework_id: str) -> dict:
         """Mark a reviewed homework finished (the user has uploaded the finished file)."""
         try:
@@ -250,7 +263,7 @@ def build(store, runner) -> FastMCP:
 TOOLS = ["solve_edpuzzle", "job_status", "list_jobs", "cancel_job", "classroom_overview",
          "discover_homework", "homework_queue",
          "submit_homework", "revise_homework", "review_homework", "homework_status",
-         "list_homework", "finish_homework", "cancel_homework", "app_status"]
+         "list_homework", "finish_homework", "cancel_homework", "request_revision", "app_status"]
 
 
 def describe_tools() -> str:

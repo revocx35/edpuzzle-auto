@@ -162,8 +162,13 @@ discovered ──(user: Add to queue)──► queued ──(submit_homework)─
                                                         ready ──(upload)──► uploaded │
                                                           ▲                          │
                                                           └──────(revise_homework)────┘
+any submitted/ready ──(user: request changes)──► revision_requested ──(next run: revise)──► reviewing
 any non-terminal ──(cancel)──► cancelled        uploaded ──(finish)──► finished
 ```
+
+- `revision_requested` is the user's own read-back: `request_revision` stores his `user_note`
+  and puts the entry back on the agent queue ahead of new work. The review prompt carries the
+  note, and it clears once the revision has been reviewed.
 
 - `discovered` is what the agent found; nothing is solved until the user approves it into
   the queue (capacity `QUEUE_CAP`, 25).

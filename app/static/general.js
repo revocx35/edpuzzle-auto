@@ -54,7 +54,10 @@ async function loadClassroom() {
 /* ----------------------------------------------------------------- homework */
 function reviewBlock(hw) {
   const review = hw.review || {};
-  if (!hw.review) return "";
+  const note = hw.user_note
+    ? `<div class="hw-review"><div><strong>You asked for changes:</strong> ${esc(hw.user_note)}</div></div>`
+    : "";
+  if (!hw.review) return note;
   const problems = review.problems || [];
   const passed = hw.verdict === "pass";
   const items = problems.map((p) => {
@@ -63,11 +66,21 @@ function reviewBlock(hw) {
     return `<li>${where}${esc(p.issue)}${fix}</li>`;
   }).join("");
   const notes = review.notes ? `<div>${esc(review.notes)}</div>` : "";
-  return `<div class="hw-review${passed ? " pass" : ""}">
+  return `${note}<div class="hw-review${passed ? " pass" : ""}">
     <div>${passed ? "Review passed." : "Review asks for changes."}
       ${hw.review_score != null ? `<span class="score">score ${esc(hw.review_score)}</span>` : ""}</div>
     ${notes}${items ? `<ul>${items}</ul>` : ""}
   </div>`;
+}
+
+function changeBox(hw) {
+  if (!["submitted", "reviewing", "revise", "ready", "uploaded", "revision_requested"].includes(hw.state)) return "";
+  return `<details class="hw-change"${hw.state === "revision_requested" ? " open" : ""}>
+    <summary class="hw-meta">Request changes</summary>
+    <textarea data-noteinput rows="3" placeholder="Say what should change — e.g. 'Q2 working is wrong, redo it' or 'answers too long, shorten'"></textarea>
+    <div class="hw-actions"><button class="small primary" data-send="${esc(hw.homework_id)}">Send to agent</button>
+      <span class="hw-meta">It goes back on the next homework run.</span></div>
+  </details>`;
 }
 
 function actions(hw) {
@@ -126,6 +139,7 @@ function card(hw) {
       ${instructions}
       ${pdf}
       ${submission}
+      ${changeBox(hw)}
       ${actions(hw)}
       <div class="hw-meta" data-note></div>
     </div>
@@ -137,11 +151,12 @@ async function refresh() {
     const data = await api("/api/homework?limit=100");
     const rows = data.homework || [];
     const found = rows.filter((h) => h.state === "discovered");
-    const queued = rows.filter((h) => h.state === "queued");
-    const rest = rows.filter((h) => h.state !== "discovered" && h.state !== "queued");
+    const queued = rows.filter((h) => h.state === "queued" || h.state === "revision_requested");
+    const rest = rows.filter((h) => h.state !== "discovered" && h.state !== "queued"
+      && h.state !== "revision_requested");
 
     $("foundCount").textContent = found.length ? `${found.length} waiting for your OK` : "";
-    $("queueCount").textContent = queued.length ? `${queued.length} approved` : "";
+    $("queueCount").textContent = queued.length ? `${queued.length} waiting for the agent` : "";
     $("hwCount").textContent = rest.length ? `${rest.length} entries` : "";
 
     $("foundList").innerHTML = found.length
@@ -164,6 +179,10 @@ function note(id, message, kind) {
   if (!el) return;
   el.textContent = message;
   el.className = "hw-meta " + (kind || "");
+}
+
+function note0(id, message, kind) {
+  note(id, message, kind);
 }
 
 function bind() {
@@ -204,6 +223,32 @@ function bind() {
         note(id, "Submission copied.");
       } catch (err) {
         note(id, "Could not copy — select the text instead.");
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-send]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.getAttribute("data-send");
+      const box = btn.closest(".hw-change");
+      const note = box?.querySelector("[data-noteinput]")?.value.trim() || "";
+      if (!note) {
+        note0(id, "Write what should change first.");
+        return;
+      }
+      btn.disabled = true;
+      note0(id, "Sending to the agent…");
+      try {
+        await api(`/api/homework/${id}/request-changes`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ note }),
+        });
+        await refresh();
+        note0(id, "Sent — the agent picks it up on the next homework run.");
+      } catch (err) {
+        note0(id, err.message);
+        btn.disabled = false;
       }
     });
   });

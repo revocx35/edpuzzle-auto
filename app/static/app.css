@@ -185,6 +185,7 @@ footer.foot { color: #565d73; font-size: 11px; text-align: center; padding: 10px
 .state.ready { color: #fca5a5; }
 .state.discovered { color: #fda4af; }
 .state.queued { color: #fdba74; font-weight: 800; }
+.state.revision_requested { color: #fca5a5; font-weight: 800; }
 .state.uploaded { color: #fdba74; }
 .state.finished { color: var(--ok); }
 .state.revise { color: #fcd34d; }
@@ -222,3 +223,11 @@ footer.foot { color: #565d73; font-size: 11px; text-align: center; padding: 10px
   overflow-y: auto; color: #aab1c5; margin: 10px 0 0;
 }
 .score { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.hw-change { margin-top: 4px; }
+.hw-change summary { cursor: pointer; }
+.hw-change textarea {
+  width: 100%; margin-top: 8px; min-height: 70px; padding: 9px 11px;
+  border-radius: 9px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.35);
+  color: var(--ink); font: 12.5px/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+.hw-change textarea:focus { border-color: rgba(239, 68, 68, 0.65); outline: none; }

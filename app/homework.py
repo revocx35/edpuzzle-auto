@@ -30,8 +30,11 @@ CANCELLED = "cancelled"
 DISCOVERED = "discovered"
 # Approved by the user; the next agent run picks it up.
 QUEUED = "queued"
+# The user read the work and asked for changes in his own words; next run revises it.
+REVISION_REQUESTED = "revision_requested"
 
-ACTIVE_STATES = (DISCOVERED, QUEUED, SUBMITTED, REVIEWING, REVISE, READY, UPLOADED)
+ACTIVE_STATES = (DISCOVERED, QUEUED, SUBMITTED, REVIEWING, REVISE, READY, UPLOADED,
+                 REVISION_REQUESTED)
 TERMINAL_STATES = (FINISHED, CANCELLED)
 # States where the user can hand in the finished file.
 UPLOAD_STATES = (READY, UPLOADED)
@@ -70,6 +73,7 @@ def view(store, homework: dict, events: Optional[list[dict]] = None) -> dict[str
         "review_score": homework.get("review_score"),
         "revision": homework.get("revision") or 0,
         "max_revisions": _max_revisions(store),
+        "user_note": homework.get("user_note") or "",
         "has_pdf": bool(homework.get("submission_file")),
         "submission_pages": homework.get("submission_pages") or 0,
         "submission_url": (f"/api/homework/{homework['id']}/submission.pdf"
@@ -180,9 +184,27 @@ def dequeue(store, homework_id: str) -> dict:
 
 
 def queue(store, limit: int = 25) -> list[dict]:
-    """The work an agent should pick up on its next run, oldest approval first."""
-    rows = store.homeworks(limit=limit, states=[QUEUED])
+    """The work an agent should pick up on its next run, oldest approval first.
+
+    Includes the user's own change requests: those must jump the new-work queue.
+    """
+    rows = store.homeworks(limit=limit, states=[QUEUED, REVISION_REQUESTED])
     return sorted(rows, key=lambda h: h.get("updated_at") or h.get("created_at") or 0)
+
+
+def request_revision(store, homework_id: str, note: str) -> dict:
+    """The user's read-back: send the work back to the agent with his words."""
+    homework = _get(store, homework_id)
+    text = (note or "").strip()
+    if not text:
+        raise HomeworkError("Write what should change first.", "bad_request")
+    if homework["state"] in TERMINAL_STATES:
+        raise HomeworkError(f"Homework is {homework['state']}; it cannot be revised.", "bad_state")
+    if homework["state"] not in (SUBMITTED, REVIEWING, REVISE, READY, UPLOADED):
+        raise HomeworkError("Only a submitted homework can be sent back for changes.", "bad_state")
+    store.update_homework(homework_id, state=REVISION_REQUESTED, user_note=text[:4000])
+    store.homework_event(homework_id, f"Changes requested: {text[:300]}", level="warn")
+    return _get(store, homework_id)
 
 
 def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes: str) -> None:
@@ -306,7 +328,8 @@ def revise(store, homework_id: str, submission: str = "", sources: Optional[list
     try:
         review_now(store, homework_id)
     except HomeworkError:
-        pass
+        return _get(store, homework_id)
+    store.update_homework(homework_id, user_note="")
     return _get(store, homework_id)
 
 

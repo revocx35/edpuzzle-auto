@@ -25,6 +25,9 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
    stay separate.
 7. **The review stays a separate prompt.** Its threshold, token budget and revision cap are
    config, not constants in the flow. A blocking problem always beats a "pass" headline.
+8. **A user change request is queued work.** `request_revision` must put the entry in
+   `revision_requested`, and `homework_queue` must return it before new discoveries; the
+   user's note goes into the review prompt until the revision is reviewed.
 
 ## Layout
 
@@ -52,7 +55,7 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt pytest
-.venv/bin/python -m pytest tests -q     # 53 tests, no browser or network needed
+.venv/bin/python -m pytest tests -q     # 56 tests, no browser or network needed
 docker compose up -d --build            # build + run the real thing
 docker compose logs -f app              # supervisord output for all five processes
 ```

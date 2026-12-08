@@ -45,6 +45,9 @@ def build_prompt(homework: dict) -> str:
     ]
     if homework.get("due_at"):
         lines.append(f"DUE: {homework['due_at']}")
+    if homework.get("user_note"):
+        lines += ["", "THE USER ALREADY ASKED FOR THESE CHANGES:",
+                  homework["user_note"][:4000]]
     lines += [
         "",
         "TEACHER'S INSTRUCTIONS:",

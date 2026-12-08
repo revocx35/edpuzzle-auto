@@ -98,6 +98,7 @@ class Store:
                     verdict TEXT NOT NULL DEFAULT '',
                     review TEXT NOT NULL DEFAULT '',
                     review_score REAL,
+                    user_note TEXT NOT NULL DEFAULT '',
                     revision INTEGER NOT NULL DEFAULT 0,
                     finished_file TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
@@ -126,6 +127,7 @@ class Store:
             for name, ddl in (
                 ("submission_file", "TEXT NOT NULL DEFAULT ''"),
                 ("submission_pages", "INTEGER NOT NULL DEFAULT 0"),
+                ("user_note", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if name not in columns:
                     self._conn.execute(f"ALTER TABLE homework ADD COLUMN {name} {ddl}")
@@ -299,7 +301,7 @@ class Store:
             "title", "subject", "course", "course_id", "coursework_id", "page_url",
             "due_at", "instructions", "submission", "sources", "state", "verdict",
             "review", "review_score", "revision", "finished_file", "finished_at",
-            "submission_file", "submission_pages",
+            "submission_file", "submission_pages", "user_note",
         }
         patch = {k: v for k, v in fields.items() if k in allowed}
         if not patch:
