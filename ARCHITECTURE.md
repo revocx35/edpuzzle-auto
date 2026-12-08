@@ -165,6 +165,7 @@ discovered ──(user: Add to queue)──► queued ──(submit_homework)─
 any submitted/ready ──(user: request changes)──► revision_requested ──(next run: revise)──► reviewing
 any non-terminal ──(cancel)──► cancelled        uploaded ──(finish)──► finished
 cancelled ──(reopen, user)──► discovered        (the entry is unchanged, it only leaves the terminal state)
+ready|uploaded ──(classroom watch: turned in)──► finished   (a draft was attached, Classroom says it is in)
 ```
 
 - `revision_requested` is the user's own read-back: `request_revision` stores his `user_note`
