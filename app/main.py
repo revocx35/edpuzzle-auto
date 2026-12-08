@@ -1,6 +1,7 @@
 """ASGI assembly: store, worker, UI routes, MCP mount, noVNC, agent auth."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import secrets
@@ -10,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import api, context, mcp_server, vnc
+from . import api, classroom, context, homework as homework_mod, mcp_server, vnc
 from .runner import Runner
 from .store import Store
 
@@ -18,6 +19,38 @@ log = logging.getLogger("rubikon.main")
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 AGENT_PREFIXES = ("/mcp", "/agent")
+# How often Classroom is asked whether a draft was turned in. One call covers every entry.
+WATCH_SECONDS = int(os.environ.get("CLASSROOM_WATCH_SECONDS", "90"))
+
+
+async def watch_turned_in(store) -> None:
+    """Move a drafted entry to finished when Classroom says the work was turned in.
+
+    Only entries we attached a draft to are candidates, so nothing is closed behind the
+    user's back: he still presses Turn in on Classroom, and this reads the result.
+    """
+    while True:
+        await asyncio.sleep(WATCH_SECONDS)
+        try:
+            cfg = store.config()
+            if not classroom.configured(cfg):
+                continue
+            rows = [h for h in store.homeworks(limit=60)
+                    if h.get("draft_at") and h["state"] in homework_mod.UPLOAD_STATES]
+            if not rows:
+                continue
+            pairs = await asyncio.to_thread(classroom.turned_in, cfg)
+            if not pairs:
+                continue
+            for row in rows:
+                key = (classroom.course_id_in(row["course_id"]), classroom.course_id_in(row["coursework_id"]))
+                if key in pairs:
+                    homework_mod.mark_turned_in(store, row["id"])
+                    log.info("homework %s turned in on Classroom", row["id"])
+        except classroom.ClassroomError as exc:
+            log.info("classroom watch: %s", exc)
+        except Exception:  # noqa: BLE001 - the watcher must never die
+            log.exception("classroom watch failed")
 
 
 def create_app() -> FastAPI:
@@ -41,8 +74,12 @@ def create_app() -> FastAPI:
         os.makedirs(os.environ.get("UPLOAD_DIR", "/data/uploads"), exist_ok=True)
         runner.start()
         log.info("worker started")
-        async with mcp.session_manager.run():
-            yield
+        watcher = asyncio.create_task(watch_turned_in(store))
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            watcher.cancel()
         runner.stop()
 
     app = FastAPI(

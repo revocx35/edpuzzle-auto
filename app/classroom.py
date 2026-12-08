@@ -10,6 +10,7 @@ instructions. It is passed through as-is.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -182,6 +183,39 @@ def overview(cfg: dict, days: int = 14, past_days: int = 7, include_done: bool =
         "note": data.get("note") or "",
         "pages": [p for p in (data.get("pages") or []) if isinstance(p, dict)],
     }
+
+
+def _numeric_id(value: str) -> str:
+    """Classroom ids are decimal on the API and base64url of that decimal in URLs."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.isdigit():
+        return text
+    try:
+        raw = base64.urlsafe_b64decode(text + "=" * (-len(text) % 4)).decode()
+    except (ValueError, UnicodeDecodeError):
+        return text
+    return raw if raw.isdigit() else text
+
+
+def turned_in(cfg: dict) -> set[tuple[str, str]]:
+    """Every (course, coursework) pair Classroom reports as turned in, as decimal ids."""
+    data = _tool(cfg, "classroom_assignments", {"state": "turned_in"})
+    pairs = set()
+    for item in data.get("assignments") or []:
+        if not isinstance(item, dict):
+            continue
+        course = _numeric_id(item.get("course_id") or "")
+        work = _numeric_id(item.get("assignment_id") or "")
+        if course and work:
+            pairs.add((course, work))
+    return pairs
+
+
+def course_id_in(value: str) -> str:
+    """The decimal form of a stored course or coursework id, for matching [turned_in]."""
+    return _numeric_id(value)
 
 
 def courses(cfg: dict) -> list[dict]:

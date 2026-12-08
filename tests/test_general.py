@@ -198,6 +198,31 @@ def test_add_to_queue_then_dequeue(store):
         homework_mod.dequeue(store, hw["id"])
 
 
+def test_classroom_turn_in_finishes_the_entry(store):
+    hw, _ = homework_mod.discover(store, title="Stoichiometry", course_id="826401434828",
+                                  coursework_id="901888253155")
+    homework_mod.enqueue(store, hw["id"])
+    homework_mod.submit(store, homework_id=hw["id"], submission="1) n = m/M")
+    homework_mod.upload_finished(store, hw["id"], "essay.pdf", b"%PDF-1.4 test") if hasattr(homework_mod, "upload_finished") else None
+    store.update_homework(hw["id"], state="ready", submission_file="x.pdf", draft_at=1.0)
+
+    done = homework_mod.mark_turned_in(store, hw["id"])
+    assert done["state"] == "finished"
+    assert done["finished_at"]
+    assert "turned in" in store.homework_events(hw["id"])[-1]["message"]
+
+    with pytest.raises(homework_mod.HomeworkError):
+        homework_mod.mark_turned_in(store, hw["id"])
+
+
+def test_classroom_ids_match_in_their_url_form():
+    classroom_mod = __import__("app.classroom", fromlist=["course_id_in"])
+    assert classroom_mod.course_id_in("ODI2NDAxNDM0ODI4") == "826401434828"
+    assert classroom_mod.course_id_in("826401434828") == "826401434828"
+    assert classroom_mod.course_id_in("") == ""
+    assert classroom_mod.course_id_in("not-an-id") == "not-an-id"
+
+
 def test_cancelled_entry_can_go_back_to_found(store):
     hw, _ = homework_mod.discover(store, title="Trig exercises", course="Maths")
     cancelled = homework_mod.cancel(store, hw["id"])

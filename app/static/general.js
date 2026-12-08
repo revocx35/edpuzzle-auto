@@ -189,10 +189,12 @@ async function refresh(force) {
     const queued = rows.filter((h) => h.state === "queued" || h.state === "revision_requested");
     const rest = rows.filter((h) => h.state !== "discovered" && h.state !== "queued"
       && h.state !== "revision_requested");
+    const done = rest.filter((h) => h.state === "finished" || h.state === "cancelled");
+    const live = rest.filter((h) => h.state !== "finished" && h.state !== "cancelled");
 
     $("foundCount").textContent = found.length ? `${found.length} waiting for your OK` : "";
     $("queueCount").textContent = queued.length ? `${queued.length} waiting for the agent` : "";
-    $("hwCount").textContent = rest.length ? `${rest.length} entries` : "";
+    $("hwCount").textContent = live.length ? `${live.length} entries` : "";
 
     $("foundList").innerHTML = found.length
       ? found.map(card).join("")
@@ -200,9 +202,13 @@ async function refresh(force) {
     $("queueList").innerHTML = queued.length
       ? queued.map(card).join("")
       : `<p class="hint">The queue is empty.</p>`;
-    $("hwList").innerHTML = rest.length
-      ? rest.map(card).join("")
+    $("hwList").innerHTML = live.length
+      ? live.map(card).join("")
       : `<p class="hint">Nothing submitted yet.</p>`;
+    $("doneCount").textContent = done.length ? `${done.length}` : "";
+    $("doneList").innerHTML = done.length
+      ? done.map(card).join("")
+      : `<p class="hint">Nothing done yet.</p>`;
     restoreUi();
     bind();
   } catch (err) {
