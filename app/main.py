@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        os.makedirs(os.environ.get("UPLOAD_DIR", "/data/uploads"), exist_ok=True)
         runner.start()
         log.info("worker started")
         async with mcp.session_manager.run():
