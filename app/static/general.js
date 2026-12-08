@@ -1,7 +1,34 @@
 /* Rubikon — General tab. Homework list, review findings, finished-file upload. */
 const $ = (id) => document.getElementById(id);
 
-const state = { timer: null, busy: false };
+const state = { timer: null, busy: false, open: new Set(), drafts: {}, focused: "" };
+
+function snapshotUi() {
+  document.querySelectorAll("details[data-k]").forEach((d) => {
+    if (d.open) state.open.add(d.getAttribute("data-k"));
+    else state.open.delete(d.getAttribute("data-k"));
+  });
+  document.querySelectorAll("[data-noteinput]").forEach((t) => {
+    const k = t.getAttribute("data-noteinput");
+    state.drafts[k] = t.value;
+    if (document.activeElement === t) state.focused = k;
+  });
+}
+
+function restoreUi() {
+  document.querySelectorAll("details[data-k]").forEach((d) => {
+    if (state.open.has(d.getAttribute("data-k"))) d.open = true;
+  });
+  document.querySelectorAll("[data-noteinput]").forEach((t) => {
+    const k = t.getAttribute("data-noteinput");
+    if (state.drafts[k]) t.value = state.drafts[k];
+    if (state.focused === k) {
+      t.focus();
+      t.setSelectionRange(t.value.length, t.value.length);
+      state.focused = "";
+    }
+  });
+}
 
 function esc(text) {
   return String(text == null ? "" : text)
@@ -75,9 +102,9 @@ function reviewBlock(hw) {
 
 function changeBox(hw) {
   if (!["submitted", "reviewing", "revise", "ready", "uploaded", "revision_requested"].includes(hw.state)) return "";
-  return `<details class="hw-change"${hw.state === "revision_requested" ? " open" : ""}>
+  return `<details class="hw-change" data-k="chg:${esc(hw.homework_id)}"${hw.state === "revision_requested" ? " open" : ""}>
     <summary class="hw-meta">Request changes</summary>
-    <textarea data-noteinput rows="3" placeholder="Say what should change — e.g. 'Q2 working is wrong, redo it' or 'answers too long, shorten'"></textarea>
+    <textarea data-noteinput="chg:${esc(hw.homework_id)}" rows="3" placeholder="Say what should change — e.g. 'Q2 working is wrong, redo it' or 'answers too long, shorten'"></textarea>
     <div class="hw-actions"><button class="small primary" data-send="${esc(hw.homework_id)}">Send to agent</button>
       <span class="hw-meta">It goes back on the next homework run.</span></div>
   </details>`;
@@ -115,14 +142,14 @@ function card(hw) {
     .filter(Boolean).map(esc).join(" · ");
   const stamp = hw.created_at ? `found ${fmtWhen(hw.created_at)}` : "";
   const instructions = hw.instructions
-    ? `<details><summary class="hw-meta">Instructions</summary>
+    ? `<details data-k="ins:${esc(hw.homework_id)}"><summary class="hw-meta">Instructions</summary>
         <div class="hw-preview">${esc(hw.instructions)}</div></details>` : "";
   const pdf = hw.has_pdf
     ? `<div class="hw-actions"><a class="small" href="${esc(hw.submission_url)}" target="_blank" rel="noopener">
         Open PDF (${esc(hw.submission_pages)} page${hw.submission_pages === 1 ? "" : "s"})</a>
         <a class="small" href="${esc(hw.submission_url)}" download>Download PDF</a></div>` : "";
   const submission = hw.submission
-    ? `<details class="hw-sub"><summary class="hw-meta">${hw.has_pdf ? "Text extracted from the PDF" : "Answer text"}
+    ? `<details class="hw-sub" data-k="sub:${esc(hw.homework_id)}"><summary class="hw-meta">${hw.has_pdf ? "Text extracted from the PDF" : "Answer text"}
         <button class="small ghost" type="button" data-copy="${esc(hw.homework_id)}">Copy text</button>
       </summary>
         <div class="hw-preview" data-preview>${esc(hw.submission)}</div></details>` : "";
@@ -146,7 +173,9 @@ function card(hw) {
   </article>`;
 }
 
-async function refresh() {
+async function refresh(force) {
+  if (!force && document.activeElement?.matches("[data-noteinput]")) return;
+  snapshotUi();
   try {
     const data = await api("/api/homework?limit=100");
     const rows = data.homework || [];
@@ -168,6 +197,7 @@ async function refresh() {
     $("hwList").innerHTML = rest.length
       ? rest.map(card).join("")
       : `<p class="hint">Nothing submitted yet.</p>`;
+    restoreUi();
     bind();
   } catch (err) {
     $("hwList").innerHTML = `<p class="notice err">Could not load homework: ${esc(err.message)}</p>`;
@@ -193,7 +223,7 @@ function bind() {
       note(id, "Adding…");
       try {
         await api(`/api/homework/${id}/queue`, { method: "POST" });
-        await refresh();
+        await refresh(true);
       } catch (err) {
         note(id, err.message);
         btn.disabled = false;
@@ -206,7 +236,7 @@ function bind() {
       const id = btn.getAttribute("data-dequeue");
       try {
         await api(`/api/homework/${id}/dequeue`, { method: "POST" });
-        await refresh();
+        await refresh(true);
       } catch (err) {
         note(id, err.message);
       }
@@ -244,7 +274,8 @@ function bind() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ note }),
         });
-        await refresh();
+        state.drafts[`chg:${id}`] = "";
+        await refresh(true);
         note0(id, "Sent — the agent picks it up on the next homework run.");
       } catch (err) {
         note0(id, err.message);
@@ -260,7 +291,7 @@ function bind() {
       note(id, "Reviewing…");
       try {
         await api(`/api/homework/${id}/review`, { method: "POST" });
-        await refresh();
+        await refresh(true);
       } catch (err) {
         note(id, err.message);
         btn.disabled = false;
@@ -273,7 +304,7 @@ function bind() {
       const id = btn.getAttribute("data-cancel");
       try {
         await api(`/api/homework/${id}/cancel`, { method: "POST" });
-        await refresh();
+        await refresh(true);
       } catch (err) {
         note(id, err.message);
       }
@@ -285,7 +316,7 @@ function bind() {
       const id = btn.getAttribute("data-finish");
       try {
         await api(`/api/homework/${id}/finish`, { method: "POST" });
-        await refresh();
+        await refresh(true);
       } catch (err) {
         note(id, err.message);
       }
@@ -301,7 +332,7 @@ function bind() {
       note(id, "Uploading…");
       try {
         await api(`/api/homework/${id}/upload`, { method: "POST", body });
-        await refresh();
+        await refresh(true);
         note(id, "Uploaded — press Mark finished when it is really done.");
       } catch (err) {
         note(id, err.message);
