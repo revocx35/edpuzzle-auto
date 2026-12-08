@@ -18,6 +18,9 @@ from urllib.parse import urlparse
 import httpx
 
 TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+# attach_draft waits on Classroom's UI; it may take minutes.
+TOOL_TIMEOUT = httpx.Timeout(300.0, connect=10.0)
+UPLOAD_TIMEOUT = httpx.Timeout(180.0, connect=10.0)
 PROTOCOL = "2025-03-26"
 
 
@@ -64,7 +67,8 @@ def _rpc(cfg: dict, method: str, params: dict | None = None, rpc_id: int | None 
     if rpc_id is not None:
         payload["id"] = rpc_id
     try:
-        response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TIMEOUT, verify=False)
+        response = httpx.post(url, json=payload, headers=_headers(cfg), timeout=TOOL_TIMEOUT,
+                              verify=False)
     except httpx.HTTPError as exc:
         raise ClassroomError(f"Could not reach telerouter: {exc}", "network") from exc
     if response.status_code == 401:
@@ -144,7 +148,8 @@ def upload_draft(cfg: dict, course: str, coursework_id: str, filename: str, data
     url = _upload_url(cfg)
     headers = {"X-Upload-Code": code.group(1), "Content-Type": "application/pdf"}
     try:
-        response = httpx.post(url, content=data, headers=headers, timeout=TIMEOUT, verify=False)
+        response = httpx.post(url, content=data, headers=headers, timeout=UPLOAD_TIMEOUT,
+                              verify=False)
     except httpx.HTTPError as exc:
         raise ClassroomError(f"Could not send the file to telerouter: {exc}", "network") from exc
     if response.status_code >= 400:
