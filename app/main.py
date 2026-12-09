@@ -85,7 +85,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="Rubikon",
-        version=os.environ.get("APP_VERSION", "2.7.0"),
+        version=os.environ.get("APP_VERSION", "2.7.1"),
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

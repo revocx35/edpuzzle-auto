@@ -1,7 +1,7 @@
 services:
   app:
     build: .
-    image: rubikon:2.7.0
+    image: rubikon:2.7.1
     container_name: rubikon
     restart: unless-stopped
     ports:

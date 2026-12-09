@@ -38,6 +38,11 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
     against its `/ca.pem`. The CA is fetched once and pinned by SHA-256; a changed fingerprint
     must stop the call with a message naming both hashes and the pin file.
 
+11. **Discovery is gated.** `discover_homework` records only real homework (answers, pages,
+   worksheets, something to hand in) — never study guides, exam topic lists, exam dates,
+   announcements or material-only posts — and never overdue work (due before today). The gate
+   lives in the MCP instructions and the tool docstring; both must say the same thing.
+
 ## Layout
 
 - `app/solver.py` — the per-question state machine. All pacing and decisions live here;
