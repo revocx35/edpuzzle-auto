@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from . import classroom
+from . import handwriting
 from . import homework as homework_mod
 from . import llm as llm_mod
 from . import urls
@@ -42,6 +43,7 @@ class HomeworkIn(BaseModel):
     homework_id: str = ""
     pdf_base64: str = ""
     filename: str = ""
+    paper: bool = False
 
 
 class DiscoverIn(BaseModel):
@@ -61,6 +63,7 @@ class ReviseIn(BaseModel):
     note: str = ""
     pdf_base64: str = ""
     filename: str = ""
+    paper: bool = False
 
 
 class NoteIn(BaseModel):
@@ -214,6 +217,8 @@ def get_settings():
         "telerouter_ca": str(classroom.ca_path(cfg)) if cfg.get("telerouter_url") else "",
         "telerouter_ca_sha256": classroom.ca_sha(cfg) if cfg.get("telerouter_url") else "",
         "model_configured": llm.configured(),
+        "handwriting_available": handwriting.configured(cfg),
+        "handwriting_font": handwriting.font_path(cfg).name if handwriting.configured(cfg) else "",
         "api_token": ctx.store.token(),
         "mcp_url": "/mcp/",
         "extension_version": CTX.extension_version,
@@ -256,6 +261,25 @@ def save_settings(body: SettingsIn):
                 pass
     for k, v in patch.items():
         ctx.store.set(k, v)
+    return get_settings()
+
+
+@router.post("/api/settings/handwriting")
+async def upload_handwriting_font(file: UploadFile = File(...)):
+    """Store the owner's handwriting font (a TTF generated from a filled glyph sheet)."""
+    ctx = require()
+    data = await file.read(8 * 1024 * 1024 + 1)
+    try:
+        handwriting.save_font(data, ctx.store.config())
+    except handwriting.HandwritingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return get_settings()
+
+
+@router.delete("/api/settings/handwriting")
+def delete_handwriting_font():
+    ctx = require()
+    handwriting.remove_font(ctx.store.config())
     return get_settings()
 
 

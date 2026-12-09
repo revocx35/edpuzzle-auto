@@ -193,6 +193,16 @@ submitted…uploaded ──(classroom watch: turned in)──► finished   (any
   replacement `finished_file`).
 - Every transition writes a row in `homework_events`, which the UI and MCP both read.
 
+## Paper (handwriting)
+
+A homework a teacher expects on real paper is submitted with `paper: true` (agent only: `submit_homework` /
+`revise_homework`). `app/handwriting.py` then draws the answer text with the owner's own font over generated
+paper and photographs it — lighting falloff, grain, a sub-degree tilt, softness, JPEG — and stores the result as
+the submission PDF, so the review, the Classroom draft and the hand-in all work unchanged. There is no font in
+the repo: the owner uploads one TTF built from a filled glyph sheet (Settings → Handwriting), and `paper`
+refuses with `no_font` rather than silently falling back to a typed page. Rendering is deterministic per
+homework id, so a re-render reproduces the same pages.
+
 ## Security model
 
 - SSO (authentik forward auth) in front of the UI and API; `/mcp` and `/agent/*` bypass SSO

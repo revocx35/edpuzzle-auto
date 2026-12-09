@@ -154,13 +154,19 @@ def build(store, runner) -> FastMCP:
                         subject: str = "", course: str = "", course_id: str = "",
                         coursework_id: str = "", page_url: str = "", due_at: str = "",
                         sources: list[str] | None = None, homework_id: str = "",
-                        pdf_base64: str = "", filename: str = "submission.pdf") -> dict:
+                        pdf_base64: str = "", filename: str = "submission.pdf",
+                        paper: bool = False) -> dict:
         """Hand in a solved non-Edpuzzle homework as a filled PDF.
 
         Build the PDF first, then send it as base64 in pdf_base64 (max 20 MB, 40
         pages); `submission` carries short answer notes and is the fallback if no
         PDF is possible. Pass homework_id to fill a queued discovery. The review
         runs immediately; state 'ready' means it passed, 'revise' lists problems.
+
+        Set paper=true when the homework has to look written by hand (a teacher
+        who wants it on real paper): send no pdf_base64 and put the whole answer in
+        `submission` — it is rendered in the owner's handwriting on photographed
+        paper. A pdf_base64 still wins when both are given.
         """
         try:
             homework = homework_mod.submit(
@@ -168,7 +174,7 @@ def build(store, runner) -> FastMCP:
                 subject=subject, course=course, course_id=course_id,
                 coursework_id=coursework_id, page_url=page_url, due_at=due_at,
                 sources=sources or [], homework_id=homework_id,
-                pdf_bytes=_b64(pdf_base64),
+                pdf_bytes=_b64(pdf_base64), paper=paper,
             )
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
@@ -176,12 +182,16 @@ def build(store, runner) -> FastMCP:
 
     @mcp.tool()
     def revise_homework(homework_id: str, submission: str = "", sources: list[str] | None = None,
-                        note: str = "", pdf_base64: str = "", filename: str = "revision.pdf") -> dict:
-        """Replace the submission with a corrected filled PDF and review it again."""
+                        note: str = "", pdf_base64: str = "", filename: str = "revision.pdf",
+                        paper: bool = False) -> dict:
+        """Replace the submission with a corrected filled PDF and review it again.
+
+        Same `paper` meaning as submit_homework: send the answer text instead of a PDF.
+        """
         try:
             homework = homework_mod.revise(store, homework_id, submission,
                                            sources=sources, note=note,
-                                           pdf_bytes=_b64(pdf_base64))
+                                           pdf_bytes=_b64(pdf_base64), paper=paper)
         except homework_mod.HomeworkError as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
         return {"ok": True, "homework": homework_mod.view(store, homework)}

@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id);
 const MASK = "••••••••";
 
 async function api(path, options) {
-  const res = await fetch(path, Object.assign({ headers: { "Content-Type": "application/json" } }, options));
+  const headers = (options && options.body instanceof FormData) ? {} : { "Content-Type": "application/json" };
+  const res = await fetch(path, Object.assign({ headers }, options));
   let body = null;
   try { body = await res.json(); } catch (err) { body = null; }
   if (!res.ok) throw new Error((body && (body.detail || body.error)) || res.statusText);
@@ -33,6 +34,9 @@ function load(data) {
   $("telerouterState").textContent = data.telerouter_token_set
     ? "stored — leave blank to keep it"
     : "no token stored";
+  $("hwState").textContent = data.handwriting_available
+    ? `In use: ${data.handwriting_font}`
+    : "No font uploaded — paper submissions will be refused.";
   $("telerouterCa").textContent = data.telerouter_ca_sha256
     ? `TLS: pinned to telerouter's CA, sha256 ${data.telerouter_ca_sha256} — compare it with the MCP access page.`
     : "TLS: the CA is fetched and pinned on the first call.";

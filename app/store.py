@@ -48,6 +48,12 @@ class Store:
         self._conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
+        # Columns added after the first release: an existing db gets them in place.
+        for ddl in ("ALTER TABLE homework ADD COLUMN paper INTEGER NOT NULL DEFAULT 0",):
+            try:
+                self._conn.execute(ddl)
+            except sqlite3.OperationalError:
+                pass
         self._migrate()
         self._ensure_token()
 
@@ -101,6 +107,7 @@ class Store:
                     user_note TEXT NOT NULL DEFAULT '',
                     draft_at REAL,
                     revision INTEGER NOT NULL DEFAULT 0,
+                    paper INTEGER NOT NULL DEFAULT 0,
                     finished_file TEXT NOT NULL DEFAULT '',
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL,
@@ -303,7 +310,7 @@ class Store:
             "title", "subject", "course", "course_id", "coursework_id", "page_url",
             "due_at", "instructions", "submission", "sources", "state", "verdict",
             "review", "review_score", "revision", "finished_file", "finished_at",
-            "submission_file", "submission_pages", "user_note", "draft_at",
+            "submission_file", "submission_pages", "user_note", "draft_at", "paper",
         }
         patch = {k: v for k, v in fields.items() if k in allowed}
         if not patch:

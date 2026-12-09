@@ -119,6 +119,22 @@
   </section>
 
   <section class="panel">
+    <h2>Handwriting (paper homework)</h2>
+    <p class="hint" style="margin-bottom:12px">
+      Upload a font of your own handwriting (fill a glyph sheet on paper, scan it, let Calligraphr or a
+      similar tool build the TTF). The agent then sets <code>paper</code> on a submission that a teacher
+      expects written by hand, and the text is drawn in your letters on photographed paper.
+      Without a font, <code>paper</code> refuses rather than falling back to a typed page.
+    </p>
+    <p class="hint" id="hwState" style="margin-bottom:12px">checking…</p>
+    <div class="row">
+      <input id="hwFont" type="file" accept=".ttf,.otf,font/ttf,font/otf">
+      <button class="small primary" id="hwUpload" type="button">Upload font</button>
+      <button class="small ghost" id="hwRemove" type="button">Remove font</button>
+    </div>
+  </section>
+
+  <section class="panel">
     <h2>Agent access (MCP)</h2>
     <p class="hint" style="margin-bottom:12px">
       Point an AI agent at this server. Edpuzzle: <code>solve_edpuzzle</code>, <code>job_status</code>,

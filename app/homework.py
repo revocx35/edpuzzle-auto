@@ -12,10 +12,12 @@ story.
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any, Optional
 
 from . import classroom
+from . import handwriting
 from . import llm as llm_mod
 from . import pdf as pdf_mod
 from . import review as review_mod
@@ -76,6 +78,7 @@ def view(store, homework: dict, events: Optional[list[dict]] = None) -> dict[str
         "max_revisions": _max_revisions(store),
         "user_note": homework.get("user_note") or "",
         "has_pdf": bool(homework.get("submission_file")),
+        "paper": bool(homework.get("paper")),
         "submission_pages": homework.get("submission_pages") or 0,
         "submission_url": (f"/api/homework/{homework['id']}/submission.pdf"
                            if homework.get("submission_file") else ""),
@@ -209,8 +212,9 @@ def request_revision(store, homework_id: str, note: str) -> dict:
     return _get(store, homework_id)
 
 
-def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes: str) -> None:
-    """Store the PDF (preferred) or the text fallback, then mark it submitted."""
+def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes: str,
+                      paper: bool = False) -> None:
+    """Store the PDF (preferred) or the text, rendering it as handwriting when asked."""
     if pdf_bytes:
         try:
             stored, pages, text = pdf_mod.store(UPLOAD_DIR, homework_id, pdf_bytes)
@@ -221,7 +225,7 @@ def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes
             body = (body + "\n\nAGENT NOTES:\n" + notes).strip()
         store.update_homework(
             homework_id, submission_file=stored, submission_pages=pages,
-            submission=body[:60000], finished_file="", state=SUBMITTED,
+            submission=body[:60000], finished_file="", state=SUBMITTED, paper=0,
         )
         store.homework_event(homework_id, f"PDF submitted ({pages} page{'s' if pages != 1 else ''}).",
                              level="info")
@@ -232,9 +236,27 @@ def _apply_submission(store, homework_id: str, pdf_bytes: Optional[bytes], notes
 
     if not notes:
         raise HomeworkError("Send the filled PDF (or at least the answer text).", "bad_request")
-    store.update_homework(homework_id, submission=notes[:40000], state=SUBMITTED,
-                          submission_file="", submission_pages=0, finished_file="")
-    store.homework_event(homework_id, "Text submission (no PDF).", level="info")
+    if not paper:
+        store.update_homework(homework_id, submission=notes[:40000], state=SUBMITTED,
+                              submission_file="", submission_pages=0, finished_file="")
+        store.homework_event(homework_id, "Text submission (no PDF).", level="info")
+        return
+
+    if not handwriting.configured(store.config()):
+        raise HomeworkError("Paper was asked for but no handwriting font is uploaded "
+                            "(Settings → Handwriting).", "no_font")
+    target = os.path.join(UPLOAD_DIR, f"{homework_id}-paper.pdf")
+    try:
+        pages = handwriting.render_pdf(notes, target, seed=homework_id, cfg=store.config())
+    except handwriting.HandwritingError as exc:
+        raise HomeworkError(str(exc), exc.code) from exc
+    except OSError as exc:
+        raise HomeworkError(f"Could not write the paper PDF: {exc}", "upload_failed") from exc
+    store.update_homework(homework_id, submission=notes[:60000], state=SUBMITTED,
+                          submission_file=os.path.basename(target), submission_pages=pages,
+                          finished_file="", paper=1)
+    store.homework_event(homework_id, f"Rendered on paper as handwriting ({pages} page"
+                                      f"{'s' if pages != 1 else ''}).", level="info")
 
 
 def _as_bytes(fields: dict) -> Optional[bytes]:
@@ -275,7 +297,7 @@ def submit(store, **fields: Any) -> dict:
             patch["instructions"] = str(fields["instructions"]).strip()[:20000]
         store.update_homework(homework_id, **patch)
         store.homework_event(homework_id, "Submission filled in by the agent.", level="info")
-        _apply_submission(store, homework_id, pdf_bytes, notes)
+        _apply_submission(store, homework_id, pdf_bytes, notes, paper=bool(fields.get("paper")))
         try:
             review_now(store, homework_id)
         except HomeworkError:
@@ -302,7 +324,7 @@ def submit(store, **fields: Any) -> dict:
         sources=json.dumps(sources),
     )
     store.homework_event(homework["id"], "Submitted by an agent.", level="info")
-    _apply_submission(store, homework["id"], pdf_bytes, notes)
+    _apply_submission(store, homework["id"], pdf_bytes, notes, paper=bool(fields.get("paper")))
     try:
         review_now(store, homework["id"])
     except HomeworkError:
@@ -311,7 +333,7 @@ def submit(store, **fields: Any) -> dict:
 
 
 def revise(store, homework_id: str, submission: str = "", sources: Optional[list[str]] = None,
-           note: str = "", pdf_bytes: Optional[bytes] = None) -> dict:
+           note: str = "", pdf_bytes: Optional[bytes] = None, paper: bool = False) -> dict:
     homework = _get(store, homework_id)
     if homework["state"] in TERMINAL_STATES:
         raise HomeworkError(f"Homework is {homework['state']}; start a new submission.", "bad_state")
@@ -325,7 +347,7 @@ def revise(store, homework_id: str, submission: str = "", sources: Optional[list
         store.update_homework(homework_id, sources=json.dumps(cleaned))
     message = f"Revision {revision} submitted" + (f": {note.strip()}" if note.strip() else ".")
     store.homework_event(homework_id, message, level="info")
-    _apply_submission(store, homework_id, pdf_bytes, notes)
+    _apply_submission(store, homework_id, pdf_bytes, notes, paper=paper)
     store.update_homework(homework_id, revision=revision)
     try:
         review_now(store, homework_id)

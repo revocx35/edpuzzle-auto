@@ -18,6 +18,7 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 
 from app import classroom  # noqa: E402
+from app import handwriting  # noqa: E402
 from app import homework as homework_mod  # noqa: E402
 from app import llm as llm_mod  # noqa: E402
 from app import review  # noqa: E402
@@ -196,6 +197,41 @@ def test_add_to_queue_then_dequeue(store):
 
     with pytest.raises(homework_mod.HomeworkError):
         homework_mod.dequeue(store, hw["id"])
+
+
+def _sample_font() -> bytes:
+    """Any TTF on the box: the image has DejaVu, the dev host Liberation."""
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                 "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf"):
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                return fh.read()
+    pytest.skip("no TTF on this host")
+
+
+def test_paper_submission_is_rendered_as_handwriting(store, fake_llm):
+    handwriting.save_font(_sample_font(), store.config())
+    hw, _ = homework_mod.discover(store, title="Handwritten essay", course="History")
+
+    out = homework_mod.submit(store, homework_id=hw["id"], paper=True,
+                              submission="The treaty of Kadesh\nwas signed in 1259 BC.")
+    assert out["state"] in ("ready", "revise")
+    assert int(out["paper"]) == 1
+    assert out["submission_pages"] >= 1
+    path = os.path.join(homework_mod.UPLOAD_DIR, out["submission_file"])
+    assert os.path.getsize(path) > 2000
+    assert open(path, "rb").read(5) == b"%PDF-"
+    assert any("Rendered on paper" in e["message"] for e in store.homework_events(hw["id"]))
+
+
+def test_paper_submission_without_a_font_is_refused(store, fake_llm):
+    handwriting.remove_font(store.config())
+    hw, _ = homework_mod.discover(store, title="No font yet")
+    with pytest.raises(homework_mod.HomeworkError) as exc:
+        homework_mod.submit(store, homework_id=hw["id"], paper=True, submission="text")
+    assert exc.value.code == "no_font"
+    # Put it back for the tests that follow.
+    handwriting.save_font(_sample_font(), store.config())
 
 
 def test_classroom_turn_in_finishes_the_entry(store):

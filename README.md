@@ -114,6 +114,13 @@ that one port. Put it behind HTTPS with forward auth for humans and a token for 
 - leave `/mcp` and `/agent/*` reachable without SSO — they require
   `Authorization: Bearer <token>` themselves. The token is shown in Settings.
 
+## Paper homework (handwriting)
+
+Some homework has to look written by hand. Upload a font of your own handwriting in Settings (fill a glyph
+sheet on paper, scan it, build a TTF with a service such as Calligraphr), then the agent sets `paper: true` on
+`submit_homework` when a task needs it — send the answer text instead of a PDF and Rubikon renders it in your
+letters on photographed paper. `paper` without a font is refused, never silently typed.
+
 ## Agent access (MCP)
 
 The endpoint is `https://<host>/mcp/` using the streamable-HTTP transport.

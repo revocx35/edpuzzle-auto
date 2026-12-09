@@ -163,6 +163,7 @@ function card(hw) {
     <div class="hw-head">
       <span class="state ${esc(hw.state)}">${esc(hw.state)}</span>
       <h3>${esc(hw.title)}</h3>
+      ${hw.paper ? `<span class="state">paper</span>` : ""}
       ${hw.revision ? `<span class="score">revision ${esc(hw.revision)}/${esc(hw.max_revisions)}</span>` : ""}
     </div>
     <div class="hw-meta">${meta || "no course set"} · ${stamp}</div>

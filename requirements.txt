@@ -6,3 +6,4 @@ marionette-driver==3.8.0
 websockets==15.0.1
 python-multipart==0.0.20
 pypdf==6.1.1
+pillow==11.3.0

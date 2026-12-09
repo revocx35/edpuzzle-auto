@@ -20,6 +20,9 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 5. **No secrets, hosts or paths in the repo.** The image installs nothing outside the
    Dockerfile; the app reads only `DB_PATH`, `SHOT_DIR`, `UPLOAD_DIR`, `API_TOKEN`,
    `LOG_LEVEL`.
+6a. **Paper is a render, not a path.** `paper: true` on a submission draws the text with the uploaded
+   handwriting font (`app/handwriting.py`) and stores the PDF; a supplied `pdf_base64` always wins. No font →
+   `no_font`, never a silent typed fallback. Rendering is seeded by the homework id so it is reproducible.
 6. **Homework is never finished without a PDF.** `ready` only means the review passed; a
    submission is a filled PDF (`submission_file`), text is the fallback. Upload and finish
    stay separate.
