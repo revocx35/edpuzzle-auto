@@ -40,8 +40,10 @@ Edpuzzle Auto: the Edpuzzle solver plus the General homework hand-in desk.
 
 11. **Discovery is gated.** `discover_homework` records only real homework (answers, pages,
    worksheets, something to hand in) — never study guides, exam topic lists, exam dates,
-   announcements or material-only posts — and never overdue work (due before today). The gate
-   lives in the MCP instructions and the tool docstring; both must say the same thing.
+   announcements or material-only posts — and never undated or overdue work (due_at must be
+   today or later). The gate lives in the MCP instructions and the tool docstring; both must say
+   the same thing. `discover` dedupes on coursework id, else title + course + due day, so the same
+   class read through two accounts collapses onto one entry.
 
 ## Layout
 

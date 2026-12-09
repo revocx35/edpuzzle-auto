@@ -121,11 +121,16 @@ def _get(store, homework_id: str) -> dict:
     return homework
 
 
+def _due_day(value: Any) -> str:
+    return str(value or "").strip()[:10]
+
+
 def discover(store, **fields: Any) -> tuple[dict, bool]:
     """Record a homework an agent found. Returns (homework, created).
 
-    Deduplicated on the Classroom coursework id, else on course + title, so a
-    second pass over the same list does not pile up duplicates.
+    Deduplicated on the Classroom coursework id, else on title + course + due day, so a
+    second pass — including the same class read through a second account, where the
+    coursework ids differ — does not pile up duplicates.
     """
     title = str(fields.get("title") or "").strip()
     if not title:
@@ -139,9 +144,13 @@ def discover(store, **fields: Any) -> tuple[dict, bool]:
             continue
         if coursework_id and existing.get("coursework_id") == coursework_id:
             return existing, False
-        if (not coursework_id and existing.get("title", "").lower() == title.lower()
-                and existing.get("course", "").lower() == course.lower()
-                and existing.get("course_id", "") == course_id):
+        if existing.get("title", "").strip().lower() != title.lower():
+            continue
+        if course and existing.get("course", "").strip().lower() != course.lower():
+            continue
+        old_day = _due_day(existing.get("due_at"))
+        day = _due_day(fields.get("due_at"))
+        if not old_day or not day or old_day == day:
             return existing, False
 
     homework = store.create_homework(

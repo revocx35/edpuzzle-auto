@@ -209,6 +209,24 @@ def _sample_font() -> bytes:
     pytest.skip("no TTF on this host")
 
 
+def test_discovery_collapses_the_same_work_from_a_second_account(store):
+    first, created = homework_mod.discover(
+        store, title="Weekend homework", course="History", course_id="c1",
+        coursework_id="777", due_at="2026-12-13T23:59:00+03:00")
+    assert created
+
+    again, created = homework_mod.discover(
+        store, title="Weekend homework", course="History", course_id="c2",
+        coursework_id="888", due_at="2026-12-13")
+    assert not created and again["id"] == first["id"]
+
+    # A later week with the same title is separate work.
+    later, created = homework_mod.discover(
+        store, title="Weekend homework", course="History", course_id="c2",
+        coursework_id="889", due_at="2026-12-20")
+    assert created and later["id"] != first["id"]
+
+
 def test_paper_submission_is_rendered_as_handwriting(store, fake_llm):
     handwriting.save_font(_sample_font(), store.config())
     hw, _ = homework_mod.discover(store, title="Handwritten essay", course="History")

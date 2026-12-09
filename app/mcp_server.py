@@ -27,7 +27,8 @@ INSTRUCTIONS = (
     "Only real homework goes in: a task to be done and handed in (questions to answer, pages to "
     "fill, a worksheet, a presentation to prepare). Skip study guides, exam topic lists and "
     "dates, revision notices, announcements and material-only posts. Skip anything overdue — "
-    "if the due date is before today, leave it out; today or later, or no date at all, is fine. "
+    "if the due date is before today, leave it out. A due date is required — skip posts "
+    "with none at all. "
     "On the next run, call homework_queue, solve the approved items and call submit_homework "
     "with their homework_id plus the filled PDF. Items in state revision_requested already have "
     "a PDF and the user's change note — fix that PDF and call revise_homework instead. "
@@ -137,7 +138,7 @@ def build(store, runner) -> FastMCP:
 
         Only actual homework: answers to write, pages to fill, a worksheet, a task to hand in.
         Not study guides, exam topic lists, exam dates, announcements or material-only posts.
-        Not overdue work: due_at before today means skip it (today, later, or empty are fine).
+        Not overdue work, and never undated work: due_at must be today or later, else skip it.
         """
         try:
             homework, created = homework_mod.discover(
